@@ -1,0 +1,3238 @@
+import * as THREE from 'three';
+import {
+  BUILDING_TYPES,
+  FACTIONS,
+  HERO_IDS,
+  HERO_SPELLS,
+  ITEMS,
+  MAP_SIZE,
+  UNIT_TYPES,
+  UPGRADES,
+  XP_THRESHOLDS,
+} from '../data/roster.js';
+import {
+  convertFenceMeshToGate,
+  createBuildingMesh,
+  createGoldMineMesh,
+  createItemDropMesh,
+  createProjectileMesh,
+  createUnitMesh,
+} from '../engine/meshes.js';
+import { sound } from '../engine/audio.js';
+import { PhysicsEngine } from '../engine/physics.js';
+
+let nextEntityId = 1;
+
+export class GameWorld {
+  constructor(scene, terrain, mapConfig, startingHeroId = 'jason_schmidt', callbacks = {}, netOpts = {}) {
+    this.scene = scene;
+    this.terrain = terrain;
+    this.mapConfig = mapConfig;
+    this.startingHeroId = startingHeroId;
+    this.callbacks = callbacks;
+    this.localFaction = netOpts.localFaction || 'PLAYER'; // 'PLAYER' (Host/Solo) or 'ENEMY' (Player 2 Guest)
+    this.isMultiplayer = !!netOpts.isMultiplayer;
+    this.isGuest = !!netOpts.isGuest;
+
+    this.group = new THREE.Group();
+    this.scene.add(this.group);
+    this.physics = new PhysicsEngine(scene, terrain);
+    this.navSize = 80;
+    this.navGrid = new Uint8Array(this.navSize * this.navSize);
+    this.navVersion = 0;
+
+    this.units = [];
+    this.buildings = [];
+    this.goldMines = [];
+    this.projectiles = [];
+    this.itemDrops = [];
+    this.vfx = [];
+    this.collapsingBuildings = [];
+    this.rubbleCraters = [];
+    this.floatingTexts = [];
+
+    this.resources = {
+      PLAYER: { gold: 500, lumber: 180, upgradeLevel: 0, heroSummonedOnce: false, chosenHeroId: null },
+      ENEMY: { gold: 500, lumber: 180, upgradeLevel: 0, heroSummonedOnce: false, chosenHeroId: null },
+    };
+
+    this.stats = {
+      unitsTrained: 0,
+      enemiesDefeated: 0,
+      buildingsBuilt: 0,
+      cashEarned: 0,
+      timeElapsed: 0,
+    };
+
+    this.dayTime = 0.28; // 0..1 cycle (0.25 = bright morning)
+    this.dayCount = 1;
+    this.fogTimer = 0;
+    this.lastAlertPos = null;
+    this.lastAttackAlertTime = 0;
+    this.gameOver = null; // 'VICTORY' | 'DEFEAT' | null
+
+    this.setupMapEntities();
+  }
+
+  dispose() {
+    this.scene.remove(this.group);
+    this.physics?.dispose();
+    this.floatingTexts.forEach((ft) => ft.el?.remove());
+    this.units.forEach((u) => u.hpEl?.remove());
+    this.buildings.forEach((b) => b.hpEl?.remove());
+  }
+
+  notify(text, type = 'info', pos = null) {
+    if (pos) this.lastAlertPos = { x: pos.x, z: pos.z };
+    if (this.callbacks.onAlert) this.callbacks.onAlert(text, type, pos);
+  }
+
+  getFood(faction) {
+    let used = 0;
+    let cap = 0;
+    for (const u of this.units) {
+      if (u.alive && u.faction === faction) used += u.type.foodCost || 0;
+    }
+    for (const b of this.buildings) {
+      if (b.alive && b.faction === faction) {
+        if (b.constructed) cap += b.type.foodProvided || 0;
+        for (const q of b.queue) {
+          if (q.kind === 'unit') used += UNIT_TYPES[q.id]?.foodCost || 0;
+        }
+      }
+    }
+    return { used, cap: Math.min(100, cap) };
+  }
+
+  getUpkeep(faction) {
+    const { used } = this.getFood(faction);
+    if (used <= 50) return { label: 'No Upkeep', rate: 1.0, cls: 'upkeep-none' };
+    if (used <= 80) return { label: 'Low Upkeep (70%)', rate: 0.7, cls: 'upkeep-low' };
+    return { label: 'High Upkeep (40%)', rate: 0.4, cls: 'upkeep-high' };
+  }
+
+  getPlayerHeroes() {
+    return this.units.filter((u) => u.alive && u.faction === this.localFaction && u.type.isHero);
+  }
+
+  findNearestUnfinishedBuilding(faction, x, z, maxRange = 45) {
+    let best = null;
+    let bestD = maxRange;
+    for (const b of this.buildings) {
+      if (!b.alive || b.constructed || b.faction !== faction) continue;
+      const d = Math.hypot(b.x - x, b.z - z);
+      if (d < bestD) {
+        bestD = d;
+        best = b;
+      }
+    }
+    return best;
+  }
+
+  setupMapEntities() {
+    // 1. Gold Mines (Street Cash ATMs)
+    for (const m of this.mapConfig.goldMines) {
+      const mesh = createGoldMineMesh();
+      const y = this.terrain.getHeight(m.x, m.z);
+      mesh.position.set(m.x, y, m.z);
+      this.group.add(mesh);
+      this.goldMines.push({
+        id: `mine_${nextEntityId++}`,
+        x: m.x,
+        z: m.z,
+        y,
+        gold: m.gold,
+        maxGold: m.gold,
+        radius: 2.8,
+        mesh,
+      });
+    }
+
+    // 2. Player Starting Base — Authentic Warcraft III Opening!
+    // Start with Crew HQ + 5 Can Collectors gathering Cash & Scrap so YOU build Crash Pads, KFC/Taco Bell, Public Library, Legend Clubhouse & Street Walls!
+    const ps = this.mapConfig.playerStart;
+    this.spawnBuilding('crew_hq', ps.x, ps.z, true);
+
+    const nearestMine = this.findNearestGoldMine(ps.x, ps.z);
+    const p1Hq = this.buildings.find((b) => b.alive && b.faction === 'PLAYER' && b.typeId === 'crew_hq');
+    if (p1Hq && nearestMine) p1Hq.rallyTarget = { kind: 'mine', target: nearestMine };
+    for (let i = 0; i < 5; i++) {
+      const w = this.spawnUnit('hustler', ps.x - 4.5 + i * 2.1, ps.z + 5.5);
+      if (i < 3 && nearestMine) {
+        this.orderUnit(w, { type: 'gatherGold', target: nearestMine });
+      } else if (i === 3) {
+        const tree = this.findNearestTree(w.x, w.z);
+        if (tree) this.orderUnit(w, { type: 'gatherLumber', target: tree });
+      }
+      // 5th Can Collector starts ready right outside Crew HQ so you can immediately press B to build!
+    }
+
+    // All Maps (Skid Row, Tenderloin & El Monte): Start with a complete Chain-Link Fence compound
+    // enclosing your entire camp (7-Eleven HQ, Overflowing Dumpster, Newspaper clump & build yard) with 2 Auto-Opening Gates!
+    {
+      const step = 2.18;
+      const minX = -72.5;
+      const cols = 16;
+      const maxX = minX + cols * step; // -37.62
+      const minZ = 33.2;
+      const rows = 18;
+      const maxZ = minZ + rows * step; // 72.44
+
+      const placeFence = (fx, fz, rotY, asGate = false) => {
+        if (this.terrain.getHeight(fx, fz) <= this.mapConfig.waterLevel + 0.25) return;
+        const wall = this.spawnBuilding('street_wall', fx, fz, true, rotY, 'PLAYER');
+        if (wall && asGate) {
+          wall.isGate = true;
+          wall.gateLocked = false;
+          wall.gateOpen = false;
+          wall.gateAnim = 0;
+          convertFenceMeshToGate(wall.mesh, wall.type.size);
+        }
+      };
+
+      // North & South fence lines (1 clean single Auto-Opening Gate centered on the North wall)
+      for (let i = 0; i < cols; i++) {
+        const fx = minX + (i + 0.5) * step;
+        placeFence(fx, minZ, 0, i === 7);
+        placeFence(fx, maxZ, 0, false);
+      }
+      // West & East fence lines (1 clean single Auto-Opening Gate centered on the East wall)
+      for (let j = 0; j < rows; j++) {
+        const fz = minZ + (j + 0.5) * step;
+        placeFence(minX, fz, Math.PI / 2, false);
+        placeFence(maxX, fz, Math.PI / 2, j === 8);
+      }
+    }
+
+    // 3. Player 2 (2P Online Head-to-Head) OR Eastside Syndicate AI Base (1P Solo)
+    const es = this.mapConfig.enemyStart;
+    const enemyMine = this.findNearestGoldMine(es.x, es.z);
+    if (this.isMultiplayer) {
+      // Fair 1v1 Mirror! Player 2 starts with their own Crimson 7-Eleven + 5 Can Collectors!
+      this.spawnBuilding('crew_hq', es.x, es.z, true, 0, 'ENEMY');
+      for (let i = 0; i < 5; i++) {
+        const p2w = this.spawnUnit('hustler', es.x + 4.5 - i * 2.1, es.z - 5.5, 'ENEMY');
+        if (i < 3 && enemyMine) {
+          this.orderUnit(p2w, { type: 'gatherGold', target: enemyMine });
+        } else if (i === 3) {
+          const tree = this.findNearestTree(p2w.x, p2w.z);
+          if (tree) this.orderUnit(p2w, { type: 'gatherLumber', target: tree });
+        }
+      }
+    } else {
+      this.spawnBuilding('rival_hq', es.x, es.z, true);
+      this.spawnBuilding('rival_bar', es.x - 10, es.z + 3, true);
+      this.spawnBuilding('rival_tower', es.x - 9, es.z + 11, true);
+
+      for (let i = 0; i < 4; i++) {
+        const ew = this.spawnUnit('rival_hustler', es.x + 3 - i * 1.9, es.z - 5);
+        if (i < 3 && enemyMine) this.orderUnit(ew, { type: 'gatherGold', target: enemyMine });
+        else {
+          const tree = this.findNearestTree(ew.x, ew.z);
+          if (tree) this.orderUnit(ew, { type: 'gatherLumber', target: tree });
+        }
+      }
+      this.spawnUnit('rival_boss', es.x - 6, es.z - 4);
+      this.spawnUnit('rival_moleman', es.x - 8, es.z - 2);
+      this.spawnUnit('rival_moleman', es.x - 10, es.z - 4);
+      this.spawnUnit('rival_drifter', es.x - 7, es.z - 7);
+    }
+
+    // 4. Cleanly Parked Smashable Abandoned Scrap Cars along mid-map street curbs (zero confusing dog camps or scattered trash!)
+    const destructibleSpots = [
+      ['scrap_car', -24, 24, 0.78],
+      ['scrap_car', 24, -24, -2.35],
+      ['scrap_car', -14, -14, 0],
+      ['scrap_car', 14, 14, Math.PI],
+    ];
+    for (const [bId, bx, bz, rot] of destructibleSpots) {
+      if (this.terrain.getHeight(bx, bz) > this.mapConfig.waterLevel + 0.3) {
+        this.spawnBuilding(bId, bx, bz, true, rot, 'NEUTRAL');
+      }
+    }
+
+    // 5. Populate Neighborhood Landmark Buildings with Easy-to-Kill XP-Farming Street NPCs (Beggars & Junkies!)
+    for (const obs of this.terrain.obstacles || []) {
+      // Face sidewalk spot cleanly toward the map center (outside building footprint, never blocking bases)
+      const mag = Math.hypot(obs.x, obs.z) || 1;
+      const toCenterX = -obs.x / mag;
+      const toCenterZ = -obs.z / mag;
+      const perpX = -toCenterZ;
+      const perpZ = toCenterX;
+      const distOut = obs.radius + 2.15;
+
+      const spots = [
+        { type: 'alley_beggar', x: obs.x + toCenterX * distOut + perpX * 1.35, z: obs.z + toCenterZ * distOut + perpZ * 1.35 },
+        { type: 'alley_junkie', x: obs.x + toCenterX * distOut - perpX * 1.35, z: obs.z + toCenterZ * distOut - perpZ * 1.35 },
+      ];
+      for (const sp of spots) {
+        if (this.terrain.getHeight(sp.x, sp.z) <= this.mapConfig.waterLevel + 0.35) continue;
+        // Never spawn too close to player or enemy starting base yards
+        if (Math.hypot(sp.x - ps.x, sp.z - ps.z) < 20) continue;
+        if (Math.hypot(sp.x - es.x, sp.z - es.z) < 20) continue;
+        const npc = this.spawnUnit(sp.type, sp.x, sp.z, 'NEUTRAL');
+        if (npc) {
+          npc.homeX = sp.x;
+          npc.homeZ = sp.z;
+        }
+      }
+    }
+
+    this.rebuildNavGrid();
+    this.updateFog();
+  }
+
+  spawnUnit(typeId, x, z, factionOverride = null, forceId = null) {
+    const type = UNIT_TYPES[typeId];
+    if (!type) return null;
+    const effFaction = factionOverride || type.faction;
+    const mesh = createUnitMesh(type, effFaction, this.localFaction);
+    const y = this.terrain.getHeight(x, z);
+    mesh.position.set(x, y, z);
+    this.group.add(mesh);
+
+    const upg = this.resources[effFaction]?.upgradeLevel || 0;
+    const unit = {
+      id: forceId || `unit_${nextEntityId++}`,
+      kind: 'unit',
+      typeId,
+      type,
+      faction: effFaction,
+      x,
+      z,
+      y,
+      rotation: 0,
+      hp: type.maxHp,
+      maxHp: type.maxHp,
+      mana: type.maxMana || 0,
+      maxMana: type.maxMana || 0,
+      armor: type.armor + upg,
+      damage: type.damage + upg * 3,
+      radius: type.radius,
+      alive: true,
+      selected: false,
+      mesh,
+      order: null,
+      orderQueue: [],
+      attackTimer: 0,
+      animTime: Math.random() * 10,
+      swingTimer: 0,
+      stunTimer: 0,
+      hasteTimer: 0,
+      autoHealTimer: 0,
+      // Worker state
+      carryType: null,
+      carryAmount: 0,
+      gatherTimer: 0,
+      // Hero state
+      level: 1,
+      xp: 0,
+      skillPoints: type.isHero ? 1 : 0,
+      spellLevels: type.isHero
+        ? Object.fromEntries((type.spells || []).map((sid) => [sid, 0]))
+        : {},
+      spellCooldowns: type.isHero
+        ? Object.fromEntries((type.spells || []).map((sid) => [sid, 0]))
+        : {},
+      inventory: type.isHero ? [null, null, null, null, null, null] : [],
+      // World HP overlay element
+      hpEl: null,
+    };
+
+    this.units.push(unit);
+    return unit;
+  }
+
+  spawnBuilding(typeId, x, z, constructed = false, rotationY = 0, factionOverride = null, forceId = null) {
+    const type = BUILDING_TYPES[typeId];
+    if (!type) return null;
+    const effFaction = factionOverride || type.faction;
+    const mesh = createBuildingMesh(type, effFaction, this.localFaction);
+    const y = this.terrain.getHeight(x, z);
+    mesh.position.set(x, y, z);
+    mesh.rotation.y = rotationY;
+
+    // Sort building's direct 3D parts bottom-to-top for cinematic piece-by-piece construction assembly!
+    const buildParts = [];
+    if (!constructed && mesh.userData.body) {
+      mesh.userData.body.scale.setScalar(0.82);
+      const children = [...mesh.userData.body.children];
+      children.sort((a, c) => (a.position.y || 0) - (c.position.y || 0));
+      children.forEach((child, idx) => {
+        buildParts.push({
+          obj: child,
+          origY: child.position.y,
+          origScale: child.scale.clone(),
+          threshold: idx / Math.max(1, children.length),
+          revealed: false,
+          popAge: 0,
+        });
+        child.visible = false;
+      });
+      if (mesh.userData.scaffold) {
+        mesh.userData.scaffold.visible = true;
+        mesh.userData.scaffold.scale.set(1, 0.2, 1);
+      }
+    }
+    this.group.add(mesh);
+
+    const b = {
+      id: forceId || `bldg_${nextEntityId++}`,
+      kind: 'building',
+      typeId,
+      type,
+      faction: effFaction,
+      x,
+      z,
+      y,
+      rotationY,
+      radius: type.isWall ? 1.05 : type.size * 0.72,
+      hp: constructed ? type.maxHp : Math.max(40, type.maxHp * 0.12),
+      maxHp: type.maxHp,
+      armor: type.armor,
+      constructed,
+      buildProgress: constructed ? 1 : 0.04,
+      buildParts,
+      completeBounce: 0,
+      alive: true,
+      selected: false,
+      mesh,
+      queue: [],
+      rallyX: x + (effFaction === 'PLAYER' ? 4.5 : -4.5),
+      rallyZ: z + (effFaction === 'PLAYER' ? 4.5 : -4.5),
+      rallyTarget: null,
+      attackTimer: 0,
+      hpEl: null,
+    };
+
+    this.buildings.push(b);
+    this.rebuildNavGrid();
+    return b;
+  }
+
+  canPlaceBuilding(typeId, x, z) {
+    const bType = BUILDING_TYPES[typeId];
+    if (!bType) return false;
+    const limit = MAP_SIZE * 0.46;
+    if (Math.abs(x) > limit || Math.abs(z) > limit) return false;
+    const y = this.terrain.getHeight(x, z);
+    if (y < this.mapConfig.waterLevel + 0.35) return false;
+    if (!this.terrain.isExplored(x, z)) return false;
+
+    const r = bType.isWall ? 1.05 : bType.size * 0.72;
+    for (const b of this.buildings) {
+      if (!b.alive) continue;
+      // Allow Fences to click together seamlessly straight AND at 45° / 90° corners!
+      const minDist =
+        bType.isWall && b.type.isWall
+          ? 1.12
+          : bType.isWall || b.type.isWall
+          ? r + b.radius + 0.15
+          : r + b.radius + 0.45;
+      if (Math.hypot(x - b.x, z - b.z) < minDist) {
+        return false;
+      }
+    }
+    for (const m of this.goldMines) {
+      if (Math.hypot(x - m.x, z - m.z) < r + m.radius + 1.0) return false;
+    }
+    for (const t of this.terrain.trees) {
+      if (!t.alive) continue;
+      if (Math.hypot(x - t.x, z - t.z) < r + (bType.isWall ? 0.55 : 0.9)) return false;
+    }
+    for (const obs of this.terrain.obstacles || []) {
+      if (Math.hypot(x - obs.x, z - obs.z) < r + obs.radius + 0.45) return false;
+    }
+    return true;
+  }
+
+  startConstruction(worker, typeId, x, z, queue = false, rotationY = 0) {
+    const bType = BUILDING_TYPES[typeId];
+    if (!bType) return false;
+    const res = this.resources[worker.faction];
+    if (res.gold < bType.goldCost) {
+      if (worker.faction === 'PLAYER') {
+        this.notify('Not enough Cans!', 'danger');
+        sound.error();
+      }
+      return false;
+    }
+    if (res.lumber < bType.lumberCost) {
+      if (worker.faction === 'PLAYER') {
+        this.notify('Not enough Newspapers!', 'danger');
+        sound.error();
+      }
+      return false;
+    }
+    if (!this.canPlaceBuilding(typeId, x, z)) {
+      if (worker.faction === 'PLAYER') {
+        this.notify('Cannot build on that spot.', 'danger');
+        sound.error();
+      }
+      return false;
+    }
+
+    res.gold -= bType.goldCost;
+    res.lumber -= bType.lumberCost;
+    const bldg = this.spawnBuilding(typeId, x, z, false, rotationY, worker.faction);
+    this.orderUnit(worker, { type: 'build', target: bldg }, queue);
+    return bldg;
+  }
+
+  queueTraining(building, unitTypeId) {
+    if (!building.constructed || !building.alive) return false;
+    if (building.queue.length >= 5) return false;
+    const uType = UNIT_TYPES[unitTypeId];
+    if (!uType) return false;
+    const res = this.resources[building.faction];
+
+    // Enforce 1-Hero-per-player rule: pick ANY friend at the Hero House, then revive that same Hero if fallen!
+    if (uType.isHero) {
+      const existingHeroes = this.units.filter((u) => u.alive && u.faction === building.faction && u.type.isHero);
+      const queuedHeroes = this.buildings
+        .filter((b) => b.alive && b.faction === building.faction)
+        .flatMap((b) => b.queue)
+        .filter((q) => q.kind === 'unit' && UNIT_TYPES[q.id]?.isHero);
+      if (existingHeroes.length + queuedHeroes.length >= 1) {
+        if (building.faction === 'PLAYER') {
+          this.notify('You can only field 1 Hero at a time! Level them up in combat.', 'danger');
+          sound.error();
+        }
+        return false;
+      }
+      if (building.faction === 'PLAYER' && res.chosenHeroId && unitTypeId !== res.chosenHeroId) {
+        this.notify(`You already picked ${UNIT_TYPES[res.chosenHeroId].name} as your Hero this match!`, 'danger');
+        sound.error();
+        return false;
+      }
+    }
+
+    // Classic WC3 rule: First Hero summon at Legend Clubhouse is FREE ($0 Cash, 0 Scrap — just 5 Supply!)
+    const isFreeFirstHero = uType.isHero && !res.heroSummonedOnce;
+    const goldCost = isFreeFirstHero ? 0 : uType.goldCost;
+    const lumberCost = isFreeFirstHero ? 0 : uType.lumberCost;
+
+    const food = this.getFood(building.faction);
+    if (food.used + (uType.foodCost || 0) > food.cap) {
+      if (building.faction === 'PLAYER') {
+        this.notify('Need more Supply! Build a KFC / Taco Bell (B → F).', 'danger');
+        sound.error();
+      }
+      return false;
+    }
+    if (res.gold < goldCost) {
+      if (building.faction === 'PLAYER') {
+        this.notify('Not enough Cash!', 'danger');
+        sound.error();
+      }
+      return false;
+    }
+    if (res.lumber < lumberCost) {
+      if (building.faction === 'PLAYER') {
+        this.notify('Not enough Newspapers!', 'danger');
+        sound.error();
+      }
+      return false;
+    }
+
+    res.gold -= goldCost;
+    res.lumber -= lumberCost;
+    if (isFreeFirstHero) {
+      res.heroSummonedOnce = true;
+      res.chosenHeroId = unitTypeId;
+    }
+    building.queue.push({
+      kind: 'unit',
+      id: unitTypeId,
+      remaining: isFreeFirstHero ? 12 : uType.buildTime,
+      total: isFreeFirstHero ? 12 : uType.buildTime,
+      goldPaid: goldCost,
+      lumberPaid: lumberCost,
+    });
+    if (building.faction === 'PLAYER') sound.click();
+    return true;
+  }
+
+  convertFenceToGate(building) {
+    if (!building || !building.alive || !building.constructed || !building.type?.isWall || building.isGate) {
+      return false;
+    }
+    const cost = 25;
+    const res = this.resources[building.faction];
+    if (!res || res.gold < cost) {
+      if (building.faction === 'PLAYER') {
+        this.notify('Need 25 Cans to build a Gate!', 'danger');
+        sound.error();
+      }
+      return false;
+    }
+    res.gold -= cost;
+    building.isGate = true;
+    building.gateLocked = false;
+    building.gateOpen = false;
+    building.gateAnim = 0;
+    building.selectPop = 1.0;
+    convertFenceMeshToGate(building.mesh, building.type.size);
+    this.rebuildNavGrid();
+    sound.wallClank();
+    this.physics.emitSparks(building.x, building.y + 1.5, building.z, 18, {
+      color: 0xfacc15,
+      colorEnd: 0xff8c00,
+      speed: 6.0,
+      life: 0.55,
+    });
+    if (building.faction === 'PLAYER') {
+      this.spawnFloatingText(building.x, building.y + 3.0, building.z, '🚪 GATE BUILT!', '#fde047');
+      this.notify('Fence upgraded to Auto-Opening Gate! (Press L to lock shut)', 'gold', building);
+    }
+    return true;
+  }
+
+  toggleGateLock(building) {
+    if (!building || !building.alive || !building.isGate) return false;
+    building.gateLocked = !building.gateLocked;
+    if (building.gateLocked) building.gateOpen = false;
+    building.selectPop = 1.0;
+    this.rebuildNavGrid();
+    sound.wallClank();
+    if (building.faction === 'PLAYER') {
+      this.spawnFloatingText(
+        building.x,
+        building.y + 3.0,
+        building.z,
+        building.gateLocked ? '🔒 LOCKED' : '🔓 AUTO-OPEN',
+        building.gateLocked ? '#f87171' : '#52ff88'
+      );
+    }
+    return true;
+  }
+
+  queueUpgrade(building, upgradeId) {
+    if (!building.constructed || !building.alive) return false;
+    const upg = UPGRADES[upgradeId];
+    if (!upg) return false;
+    const res = this.resources[building.faction];
+    if (res.upgradeLevel >= upg.maxLevel) {
+      if (building.faction === 'PLAYER') this.notify('Street Gear is already maxed!', 'info');
+      return false;
+    }
+    if (building.queue.some((q) => q.kind === 'upgrade')) return false;
+    if (res.gold < upg.goldCost || res.lumber < upg.lumberCost) {
+      if (building.faction === 'PLAYER') {
+        this.notify('Not enough Cash or Scrap for upgrade!', 'danger');
+        sound.error();
+      }
+      return false;
+    }
+    res.gold -= upg.goldCost;
+    res.lumber -= upg.lumberCost;
+    building.queue.push({
+      kind: 'upgrade',
+      id: upgradeId,
+      remaining: upg.researchTime,
+      total: upg.researchTime,
+    });
+    if (building.faction === 'PLAYER') sound.click();
+    return true;
+  }
+
+  cancelQueueItem(building, index) {
+    const item = building.queue[index];
+    if (!item) return;
+    const res = this.resources[building.faction];
+    if (item.kind === 'unit') {
+      const t = UNIT_TYPES[item.id];
+      res.gold += t.goldCost;
+      res.lumber += t.lumberCost;
+    } else if (item.kind === 'upgrade') {
+      const u = UPGRADES[item.id];
+      res.gold += u.goldCost;
+      res.lumber += u.lumberCost;
+    }
+    building.queue.splice(index, 1);
+    sound.click();
+  }
+
+  orderUnit(unit, order, append = false) {
+    if (!unit.alive) return;
+    if (append && unit.order) {
+      unit.orderQueue.push(order);
+    } else {
+      unit.order = order;
+      unit.orderQueue = [];
+    }
+  }
+
+  // === HERO SPELLS & ITEMS ===
+  learnHeroSpell(hero, spellId) {
+    if (!hero.alive || !hero.type.isHero || hero.skillPoints <= 0) return false;
+    const sp = HERO_SPELLS[spellId];
+    if (!sp) return false;
+    const cur = hero.spellLevels[spellId] || 0;
+    if (cur >= sp.maxLevel) return false;
+    const req = sp.reqHeroLevel[cur];
+    if (hero.level < req) {
+      this.notify(`Requires Hero Level ${req}!`, 'danger');
+      sound.error();
+      return false;
+    }
+    hero.spellLevels[spellId] = cur + 1;
+    hero.skillPoints--;
+    sound.levelUp();
+    this.spawnFloatingText(hero.x, hero.y + 3.2, hero.z, `Learned ${sp.name} Lv.${cur + 1}!`, '#ffd854');
+    return true;
+  }
+
+  castHeroSpell(hero, spellId, target = null) {
+    if (!hero.alive || !hero.type.isHero) return false;
+    const sp = HERO_SPELLS[spellId];
+    const lvl = hero.spellLevels[spellId] || 0;
+    if (!sp || lvl <= 0 || sp.targetType === 'passive') return false;
+    if ((hero.spellCooldowns[spellId] || 0) > 0) {
+      if (hero.faction === 'PLAYER') {
+        this.notify(`${sp.name} is on cooldown!`, 'danger');
+        sound.error();
+      }
+      return false;
+    }
+    const cost = sp.manaCost[lvl - 1];
+    if (hero.mana < cost) {
+      if (hero.faction === 'PLAYER') {
+        this.notify('Not enough Energy!', 'danger');
+        sound.error();
+      }
+      return false;
+    }
+
+    if (sp.targetType === 'instant' || sp.effectType === 'aoeNova') {
+      // Bespoke Hero Ultimate Shockwave!
+      const vfxCol = sp.vfxColor ?? 0xffae00;
+      hero.mana -= cost;
+      hero.spellCooldowns[spellId] = sp.cooldown[lvl - 1];
+      sound.ultimateNova();
+      if (this.callbacks.onShake) this.callbacks.onShake(0.65);
+      this.spawnRingVFX(hero.x, hero.z, sp.radius, vfxCol, 0.72);
+      this.spawnRingVFX(hero.x, hero.z, sp.radius * 0.65, 0xffffff, 0.46);
+      this.physics.spawnFlashLight(hero.x, hero.y + 3.0, hero.z, vfxCol, 22, 24, 0.6);
+      this.physics.emitSparks(hero.x, hero.y + 1.4, hero.z, 52, {
+        color: vfxCol,
+        colorEnd: 0xff3b00,
+        speed: 16,
+        bounce: 0.55,
+        life: 0.95,
+        scale: 1.25,
+      });
+      this.physics.emitSmoke(hero.x, hero.y + 1.1, hero.z, 20, {
+        color: vfxCol,
+        colorEnd: 0x262626,
+        speed: 8.5,
+        life: 1.05,
+        scale: 1.45,
+      });
+      this.physics.applyRadialImpulse(hero.x, hero.y + 0.8, hero.z, sp.radius + 2.5, 22, this.units, hero.faction);
+      this.spawnFloatingText(hero.x, hero.y + 3.5, hero.z, sp.bannerText || `${sp.icon} ${sp.name.toUpperCase()}!`, '#ffbe0b');
+      for (const u of this.units) {
+        if (!u.alive) continue;
+        if (Math.hypot(u.x - hero.x, u.z - hero.z) <= sp.radius) {
+          if (u.faction === hero.faction) {
+            const heal = Math.min(u.maxHp - u.hp, sp.heal[0]);
+            u.hp += heal;
+            if (heal > 1) this.spawnFloatingText(u.x, u.y + 2.5, u.z, `+${Math.round(heal)}`, '#52ff88');
+          } else {
+            this.damageEntity(u, sp.damage[0], hero);
+          }
+        }
+      }
+      return true;
+    }
+
+    if (!target || !target.alive) return false;
+    const dist = Math.hypot(target.x - hero.x, target.z - hero.z);
+    if (dist > sp.range) {
+      // Walk into spell range first
+      this.orderUnit(hero, { type: 'castSpell', spellId, target });
+      return true;
+    }
+
+    hero.mana -= cost;
+    hero.spellCooldowns[spellId] = sp.cooldown[lvl - 1];
+    sound.spellCast();
+
+    const eff = sp.effectType || (spellId === 'rally_mend' ? 'heal' : 'stunBolt');
+    if (eff === 'heal') {
+      const col = sp.vfxColor ?? 0x52ffb8;
+      this.spawnPillarVFX(target.x, target.z, col, 0.68);
+      this.physics.spawnFlashLight(target.x, target.y + 2.2, target.z, col, 15, 14, 0.5);
+      this.physics.emitSparks(target.x, target.y + 0.7, target.z, 26, {
+        color: col,
+        colorEnd: 0xffffff,
+        speed: 4.2,
+        upBias: 5.0,
+        gravity: 2.0,
+        bounce: 0,
+        swirl: 6.0,
+        life: 0.85,
+        scale: 1.0,
+      });
+      const val = sp.value[lvl - 1];
+      if (target.faction === hero.faction) {
+        const heal = Math.min(target.maxHp - target.hp, val);
+        target.hp += heal;
+        this.spawnFloatingText(target.x, target.y + 2.7, target.z, `${sp.icon} +${Math.round(heal)} HP`, '#5cff8d');
+      } else {
+        this.damageEntity(target, val * 0.55, hero);
+      }
+    } else if (eff === 'stunBolt') {
+      const dmg = sp.damage[lvl - 1];
+      const stun = sp.stun[lvl - 1];
+      this.spawnProjectile(hero, target, 'starbolt', dmg, stun);
+    }
+    return true;
+  }
+
+  useHeroItem(hero, slotIndex) {
+    if (!hero.alive || !hero.type.isHero) return false;
+    const item = hero.inventory[slotIndex];
+    if (!item || !item.consumable) return false;
+
+    if (item.heal) {
+      const amount = Math.min(hero.maxHp - hero.hp, item.heal);
+      hero.hp += amount;
+      this.spawnPillarVFX(hero.x, hero.z, 0x4dff88, 0.55);
+      this.spawnFloatingText(hero.x, hero.y + 2.8, hero.z, `+${Math.round(amount)} HP`, '#5cff8d');
+      sound.spellCast();
+    }
+    if (item.mana) {
+      const amount = Math.min(hero.maxMana - hero.mana, item.mana);
+      hero.mana += amount;
+      this.spawnPillarVFX(hero.x, hero.z, 0x4db8ff, 0.55);
+      this.spawnFloatingText(hero.x, hero.y + 2.8, hero.z, `+${Math.round(amount)} Energy`, '#54b8ff');
+      sound.spellCast();
+    }
+    if (item.hasteDuration) {
+      this.spawnRingVFX(hero.x, hero.z, 11, 0x54e1ff, 0.6);
+      for (const u of this.units) {
+        if (u.alive && u.faction === hero.faction && Math.hypot(u.x - hero.x, u.z - hero.z) <= 11) {
+          u.hasteTimer = item.hasteDuration;
+        }
+      }
+      this.spawnFloatingText(hero.x, hero.y + 3.0, hero.z, '👟 TURBO HASTE!', '#60f0ff');
+      sound.spellCast();
+    }
+
+    hero.inventory[slotIndex] = null;
+    return true;
+  }
+
+  recalcHeroItemBonuses(hero) {
+    let bonusHp = 0;
+    let bonusArmor = 0;
+    let bonusDmg = 0;
+    for (const item of hero.inventory) {
+      if (!item) continue;
+      if (item.bonusHp) bonusHp += item.bonusHp;
+      if (item.bonusArmor) bonusArmor += item.bonusArmor;
+      if (item.bonusDamage) bonusDmg += item.bonusDamage;
+    }
+    const upg = this.resources[hero.faction]?.upgradeLevel || 0;
+    const lvlBonus = hero.level - 1;
+    const oldMax = hero.maxHp;
+    hero.maxHp = hero.type.maxHp + lvlBonus * 70 + bonusHp;
+    if (hero.maxHp > oldMax) hero.hp += hero.maxHp - oldMax;
+    hero.hp = Math.min(hero.hp, hero.maxHp);
+    hero.maxMana = hero.type.maxMana + lvlBonus * 30;
+    hero.armor = hero.type.armor + Math.floor(lvlBonus * 0.7) + bonusArmor + upg;
+    hero.damage = hero.type.damage + lvlBonus * 5 + bonusDmg + upg * 3;
+  }
+
+  grantHeroXP(x, z, faction, xpAmount) {
+    const nearbyHeroes = this.units.filter(
+      (u) => u.alive && u.faction === faction && u.type.isHero && Math.hypot(u.x - x, u.z - z) <= 28
+    );
+    if (nearbyHeroes.length === 0) return;
+    const share = Math.round(xpAmount / nearbyHeroes.length);
+    for (const hero of nearbyHeroes) {
+      if (hero.level >= 10) continue;
+      hero.xp += share;
+      if (faction === 'PLAYER') {
+        this.spawnFloatingText(hero.x, hero.y + 3.0, hero.z, `+${share} XP`, '#c88cff');
+      }
+      while (hero.level < 10 && hero.xp >= XP_THRESHOLDS[hero.level]) {
+        hero.level++;
+        hero.skillPoints++;
+        this.recalcHeroItemBonuses(hero);
+        hero.hp = hero.maxHp;
+        hero.mana = hero.maxMana;
+        this.spawnPillarVFX(hero.x, hero.z, 0xffd84d, 1.1);
+        this.spawnRingVFX(hero.x, hero.z, 4.5, 0xffd84d, 0.8);
+        this.physics.spawnFlashLight(hero.x, hero.y + 3.2, hero.z, 0xffd84d, 22, 18, 0.8);
+        this.physics.emitSparks(hero.x, hero.y + 0.6, hero.z, 48, {
+          color: 0xfff3a3,
+          colorEnd: 0xffae00,
+          speed: 5.5,
+          upBias: 7.5,
+          gravity: 1.5,
+          bounce: 0,
+          swirl: 8.0,
+          life: 1.15,
+          scale: 1.25,
+        });
+        if (faction === 'PLAYER') {
+          sound.levelUp();
+          sound.playUnitVoice(hero, 'levelup', this.mapConfig.name);
+          this.spawnFloatingText(hero.x, hero.y + 3.8, hero.z, `⭐ LEVEL ${hero.level}!`, '#ffd854');
+          this.notify(`${hero.type.name} reached Level ${hero.level}! Press O to learn a skill.`, 'gold', hero);
+        }
+      }
+    }
+  }
+
+  // === COMBAT, PROJECTILES & VFX ===
+  spawnProjectile(source, target, type, damage, stunDuration = 0) {
+    const mesh = createProjectileMesh(type);
+    const sy = source.y + (source.kind === 'building' ? 4.8 : 1.5);
+    mesh.position.set(source.x, sy, source.z);
+    this.group.add(mesh);
+    if (type === 'trash' && source.faction === 'PLAYER') sound.trashThrow();
+
+    this.projectiles.push({
+      mesh,
+      source,
+      target,
+      type,
+      damage,
+      stunDuration,
+      x: source.x,
+      y: sy,
+      z: source.z,
+      speed: type === 'trash' ? 18 : 26,
+      arc: type === 'trash' ? 2.6 : 0.7,
+      progress: 0,
+      startX: source.x,
+      startY: sy,
+      startZ: source.z,
+      alive: true,
+    });
+  }
+
+  damageEntity(target, rawDamage, attacker) {
+    if (!target.alive) return;
+    // Check nearby Hero Passive Aura bonus armor (works across all 5 Roommate Heroes' bespoke passive auras!)
+    let bonusArmor = 0;
+    if (target.kind === 'unit') {
+      for (const u of this.units) {
+        if (u.alive && u.faction === target.faction && u.type.isHero) {
+          for (const spId of u.type.spells || []) {
+            const sp = HERO_SPELLS[spId];
+            if (sp?.effectType === 'passiveAura') {
+              const alvl = u.spellLevels[spId] || 0;
+              if (alvl > 0 && Math.hypot(u.x - target.x, u.z - target.z) <= sp.radius) {
+                bonusArmor = Math.max(bonusArmor, sp.armorBonus[alvl - 1]);
+              }
+            }
+          }
+        }
+      }
+    }
+    const totalArmor = (target.armor || 0) + bonusArmor;
+    const reduction = (totalArmor * 0.06) / (1 + totalArmor * 0.06);
+    const dmg = Math.max(2, Math.round(rawDamage * (1 - reduction)));
+    target.hp -= dmg;
+
+    // Intense combat hit sparks, physics knockback, hit-recoil & floating damage numbers!
+    if (target.mesh?.visible) {
+      const hitColor = attacker?.type?.isHero ? 0xffd84d : attacker?.faction === 'PLAYER' ? 0xff922b : 0xff3b3b;
+      this.physics.emitSparks(target.x, target.y + 1.25, target.z, attacker?.type?.isHero ? 18 : 10, {
+        color: hitColor,
+        colorEnd: 0xff3b00,
+        speed: attacker?.type?.isHero ? 10.5 : 7.2,
+        bounce: 0.62,
+        life: 0.62,
+        scale: attacker?.type?.isHero ? 1.15 : 0.85,
+      });
+      if (target.kind === 'unit' && attacker && (attacker.type?.isHero || attacker.typeId === 'cart_charger' || rawDamage >= 35)) {
+        const dx = target.x - attacker.x;
+        const dz = target.z - attacker.z;
+        const d = Math.max(0.1, Math.hypot(dx, dz));
+        const kb = attacker.typeId === 'cart_charger' ? 9.5 : attacker.type?.isHero ? 6.5 : 4.5;
+        target.kbVx = (target.kbVx || 0) + (dx / d) * kb * (target.type?.isHero ? 0.45 : 1.0);
+        target.kbVz = (target.kbVz || 0) + (dz / d) * kb * (target.type?.isHero ? 0.45 : 1.0);
+        target.kbVy = Math.max(target.kbVy || 0, 2.2);
+      }
+      // Only units hop subtly on hit — NEVER buildings (fixes buildings levitating off the ground when attacked!)
+      if (target.kind === 'unit' && target.mesh.userData.body) {
+        target.mesh.userData.body.position.y += 0.14;
+      }
+      if (attacker?.faction === 'PLAYER' || target.faction === 'PLAYER') {
+        this.spawnFloatingText(
+          target.x + (Math.random() - 0.5) * 0.8,
+          target.y + 2.2,
+          target.z,
+          `-${dmg}`,
+          attacker?.faction === 'PLAYER' ? '#ffda55' : '#ff6666'
+        );
+      }
+    }
+
+    if (target.faction === 'PLAYER') {
+      const now = performance.now();
+      if (now - this.lastAttackAlertTime > 7000) {
+        this.lastAttackAlertTime = now;
+        sound.alert();
+        this.notify(
+          target.kind === 'building'
+            ? `Your ${target.type.name} is under attack! (Space to jump)`
+            : `Your forces are under attack! (Space to jump)`,
+          'danger',
+          target
+        );
+      }
+    }
+
+    // Neutral creep aggro retaliation
+    if (target.kind === 'unit' && target.faction === 'NEUTRAL' && attacker?.alive) {
+      if (!target.order || target.order.type !== 'attack') {
+        target.order = { type: 'attack', target: attacker };
+      }
+    }
+
+    if (target.hp <= 0) {
+      this.killEntity(target, attacker);
+    }
+  }
+
+  killEntity(entity, killer) {
+    if (!entity.alive) return;
+    entity.alive = false;
+    entity.selected = false;
+    if (entity.hpEl) {
+      entity.hpEl.remove();
+      entity.hpEl = null;
+    }
+
+    const wasVisible = entity.mesh?.visible;
+    if (entity.kind === 'unit' && wasVisible) {
+      // Launch unit as a tumbling 3D physics ragdoll away from the killing blow!
+      const impX = killer ? (entity.x - killer.x) * 3.5 : 0;
+      const impZ = killer ? (entity.z - killer.z) * 3.5 : 0;
+      this.physics.spawnRagdoll(entity.mesh, entity.x, entity.y, entity.z, impX, impZ);
+      this.physics.emitSparks(entity.x, entity.y + 1.1, entity.z, 24, {
+        color: 0xffc845,
+        colorEnd: 0xff3b00,
+        speed: 9.5,
+        bounce: 0.62,
+        life: 0.8,
+      });
+      this.physics.emitSmoke(entity.x, entity.y + 0.9, entity.z, 10, {
+        color: 0x6b6b6b,
+        colorEnd: 0x222222,
+        speed: 4.2,
+        life: 0.95,
+      });
+    } else {
+      if (entity.kind === 'building') {
+        this.rebuildNavGrid();
+        if (entity.mesh?.userData?.selectionRing) entity.mesh.userData.selectionRing.visible = false;
+        if (entity.mesh?.userData?.scaffold) entity.mesh.userData.scaffold.visible = false;
+        sound.buildingCollapse();
+        if (this.callbacks.onShake) this.callbacks.onShake(0.65);
+        // Clean, snappy grounded building destruction -> explode right on the pad (ZERO lifting off the ground!)
+        this.collapsingBuildings.push({
+          mesh: entity.mesh,
+          x: entity.x,
+          y: entity.y,
+          z: entity.z,
+          radius: entity.radius,
+          age: 0,
+          duration: 0.34,
+          nextBlast: 0.04,
+          shattered: false,
+        });
+      } else {
+        this.group.remove(entity.mesh);
+      }
+    }
+
+    this.spawnRingVFX(entity.x, entity.z, entity.radius * 2.6, 0xff5533, 0.55);
+    if (this.callbacks.onShake) this.callbacks.onShake(entity.kind === 'building' ? 0.65 : 0.24);
+    if (entity.kind === 'unit' && wasVisible) {
+      sound.deathYell();
+      sound.playUnitVoice(entity, 'death', this.mapConfig.name);
+    }
+
+    if (killer && killer.faction !== entity.faction) {
+      if (killer.faction === 'PLAYER') this.stats.enemiesDefeated++;
+      if (entity.type.xpBounty) {
+        this.grantHeroXP(entity.x, entity.z, killer.faction, entity.type.xpBounty);
+      }
+      if (entity.type.goldBounty && this.resources[killer.faction]) {
+        this.resources[killer.faction].gold += entity.type.goldBounty;
+        if (killer.faction === 'PLAYER') {
+          this.stats.cashEarned += entity.type.goldBounty;
+          this.spawnFloatingText(entity.x, entity.y + 2.4, entity.z, `+$${entity.type.goldBounty}`, '#ffd44d');
+          sound.gold();
+        }
+      }
+      if (entity.type.dropsItem) {
+        const pool = Object.values(ITEMS);
+        const item = pool[Math.floor(Math.random() * pool.length)];
+        this.spawnItemDrop(item, entity.x, entity.z);
+      }
+    }
+
+    if (entity.faction === 'PLAYER' && entity.type.isHero) {
+      this.notify(`${entity.type.name} has fallen! Revive them at the Legend Clubhouse (A).`, 'danger', entity);
+      sound.alert();
+    }
+
+    this.checkWinLoss();
+  }
+
+  spawnItemDrop(item, x, z) {
+    const mesh = createItemDropMesh();
+    const y = this.terrain.getHeight(x, z);
+    mesh.position.set(x, y, z);
+    this.group.add(mesh);
+    this.itemDrops.push({
+      id: `item_${nextEntityId++}`,
+      item,
+      x,
+      z,
+      y,
+      mesh,
+      alive: true,
+    });
+    this.spawnFloatingText(x, y + 2.2, z, `${item.icon} ${item.name} dropped!`, '#ffd854');
+  }
+
+  spawnSelectionPop(entity) {
+    if (!entity || !entity.alive) return;
+    const col =
+      entity.faction === 'ENEMY'
+        ? 0xff5252
+        : entity.type?.isHero
+        ? 0xffd84d
+        : 0x38f28c;
+    this.spawnRingVFX(entity.x, entity.z, Math.max(1.25, (entity.radius || 0.8) * 1.85), col, 0.28);
+  }
+
+  spawnClickMarker(x, z, colorHex = 0x3dff7a) {
+    const isAttack = colorHex === 0xff4545;
+    // Crisp, clean concentric RTS ground indicator rings (zero messy clutter!)
+    this.spawnRingVFX(x, z, isAttack ? 2.15 : 1.75, colorHex, 0.44);
+    this.spawnRingVFX(x, z, isAttack ? 1.25 : 1.05, 0xffffff, 0.26);
+    // Sleek plunging diamond-chevron order pin
+    const arrowGeo = new THREE.ConeGeometry(isAttack ? 0.54 : 0.44, isAttack ? 1.35 : 1.12, 4);
+    arrowGeo.rotateX(Math.PI);
+    const arrowMat = new THREE.MeshBasicMaterial({
+      color: colorHex,
+      transparent: true,
+      opacity: 0.96,
+      depthTest: false,
+    });
+    const arrow = new THREE.Mesh(arrowGeo, arrowMat);
+    arrow.renderOrder = 14;
+    const baseY = this.terrain.getHeight(x, z);
+    arrow.position.set(x, baseY + 2.35, z);
+    this.group.add(arrow);
+    this.vfx.push({ kind: 'chevron', mesh: arrow, baseY, age: 0, duration: 0.46 });
+  }
+
+  spawnParticleBurst(x, y, z, colorHex, count = 10, speed = 5.5) {
+    // Cap total live VFX meshes for rock-solid 60 FPS even in massive battles
+    if (this.vfx.length > 260) return;
+    if (!this.particleGeo) this.particleGeo = new THREE.OctahedronGeometry(0.28, 0);
+    const geo = this.particleGeo;
+    for (let i = 0; i < count; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: colorHex,
+        transparent: true,
+        opacity: 0.98,
+      });
+      const m = new THREE.Mesh(geo, mat);
+      m.renderOrder = 12;
+      m.position.set(x, y, z);
+      const ang = Math.random() * Math.PI * 2;
+      const spd = (0.35 + Math.random() * 0.75) * speed;
+      const vy = (0.6 + Math.random() * 0.85) * speed;
+      this.group.add(m);
+      this.vfx.push({
+        kind: 'particle',
+        mesh: m,
+        sharedGeo: true,
+        vx: Math.cos(ang) * spd,
+        vy,
+        vz: Math.sin(ang) * spd,
+        age: 0,
+        duration: 0.52 + Math.random() * 0.34,
+      });
+    }
+  }
+
+  spawnRingVFX(x, z, maxRadius, colorHex, duration = 0.5) {
+    const geo = new THREE.RingGeometry(0.42, 0.78, 28);
+    geo.rotateX(-Math.PI / 2);
+    const mat = new THREE.MeshBasicMaterial({
+      color: colorHex,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.95,
+      depthWrite: false,
+      depthTest: false,
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.renderOrder = 12;
+    mesh.position.set(x, this.terrain.getHeight(x, z) + 0.34, z);
+    this.group.add(mesh);
+    this.vfx.push({ kind: 'ring', mesh, maxRadius, age: 0, duration });
+  }
+
+  spawnPillarVFX(x, z, colorHex, duration = 0.7) {
+    const geo = new THREE.CylinderGeometry(0.75, 1.05, 8.5, 12, 1, true);
+    const mat = new THREE.MeshBasicMaterial({
+      color: colorHex,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.65,
+      depthWrite: false,
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(x, this.terrain.getHeight(x, z) + 4.2, z);
+    this.group.add(mesh);
+    this.vfx.push({ kind: 'pillar', mesh, age: 0, duration });
+  }
+
+  spawnFloatingText(x, y, z, text, color = '#ffffff') {
+    const container = document.getElementById('world-overlays');
+    if (!container) return;
+    const el = document.createElement('div');
+    el.className = 'floating-text';
+    el.style.color = color;
+    el.textContent = text;
+    container.appendChild(el);
+    this.floatingTexts.push({ x, y, z, el, age: 0, duration: 1.35 });
+  }
+
+  checkWinLoss() {
+    if (this.gameOver) return;
+    const myBldgs = this.buildings.filter((b) => b.alive && b.faction === this.localFaction);
+    const foeFaction = this.localFaction === 'PLAYER' ? 'ENEMY' : 'PLAYER';
+    const foeBldgs = this.buildings.filter((b) => b.alive && b.faction === foeFaction);
+    if (foeBldgs.length === 0) {
+      this.gameOver = 'VICTORY';
+      sound.levelUp();
+      if (this.callbacks.onGameOver) this.callbacks.onGameOver('VICTORY');
+    } else if (myBldgs.length === 0) {
+      this.gameOver = 'DEFEAT';
+      sound.alert();
+      if (this.callbacks.onGameOver) this.callbacks.onGameOver('DEFEAT');
+    }
+  }
+
+  // === HOST-AUTHORITATIVE 2-PLAYER WEBRTC SYNC ===
+  serializeSnapshot() {
+    return {
+      type: 'snap',
+      dayTime: +this.dayTime.toFixed(3),
+      dayCount: this.dayCount,
+      gameOver: this.gameOver,
+      resources: this.resources,
+      units: this.units
+        .filter((u) => u.alive)
+        .map((u) => [
+          u.id,
+          u.typeId,
+          u.faction,
+          +u.x.toFixed(2),
+          +u.z.toFixed(2),
+          +u.rotation.toFixed(2),
+          Math.round(u.hp),
+          Math.round(u.maxHp),
+          Math.round(u.mana),
+          u.level,
+          u.xp,
+          u.skillPoints,
+        ]),
+      buildings: this.buildings
+        .filter((b) => b.alive)
+        .map((b) => [
+          b.id,
+          b.typeId,
+          b.faction,
+          +b.x.toFixed(2),
+          +b.z.toFixed(2),
+          +(b.rotationY || 0).toFixed(2),
+          Math.round(b.hp),
+          b.constructed ? 1 : 0,
+          +b.buildProgress.toFixed(2),
+          b.queue.map((q) => ({ kind: q.kind, id: q.id, remaining: +q.remaining.toFixed(1), total: q.total })),
+        ]),
+    };
+  }
+
+  applySnapshot(snap) {
+    if (!snap || snap.type !== 'snap') return;
+    this.dayTime = snap.dayTime;
+    this.dayCount = snap.dayCount;
+    this.resources = snap.resources;
+
+    // Sync Units
+    const seenUnits = new Set();
+    for (const row of snap.units) {
+      const [id, typeId, faction, x, z, rot, hp, maxHp, mana, level, xp, sp] = row;
+      seenUnits.add(id);
+      let u = this.units.find((e) => e.id === id);
+      if (!u) u = this.spawnUnit(typeId, x, z, faction, id);
+      if (!u) continue;
+      u.x = x;
+      u.z = z;
+      u.y = this.terrain.getHeight(x, z);
+      u.rotation = rot;
+      u.hp = hp;
+      u.maxHp = maxHp;
+      u.mana = mana;
+      u.level = level;
+      u.xp = xp;
+      u.skillPoints = sp;
+      u.mesh.position.set(u.x, u.y, u.z);
+      u.mesh.rotation.y = u.rotation;
+    }
+    for (const u of this.units) {
+      if (u.alive && !seenUnits.has(u.id)) {
+        u.alive = false;
+        u.selected = false;
+        this.group.remove(u.mesh);
+        if (u.hpEl) { u.hpEl.remove(); u.hpEl = null; }
+      }
+    }
+
+    // Sync Buildings
+    const seenBldgs = new Set();
+    for (const row of snap.buildings) {
+      const [id, typeId, faction, x, z, rotY, hp, constructed, prog, queue] = row;
+      seenBldgs.add(id);
+      let b = this.buildings.find((e) => e.id === id);
+      if (!b) b = this.spawnBuilding(typeId, x, z, !!constructed, rotY, faction, id);
+      if (!b) continue;
+      b.hp = hp;
+      b.constructed = !!constructed;
+      b.buildProgress = prog;
+      b.queue = queue || [];
+      if (b.constructed) {
+        b.mesh.userData.body.scale.setScalar(0.82);
+        if (b.mesh.userData.scaffold) b.mesh.userData.scaffold.visible = false;
+      } else {
+        b.mesh.userData.body.scale.set(0.82, (0.15 + prog * 0.85) * 0.82, 0.82);
+        if (b.mesh.userData.scaffold) b.mesh.userData.scaffold.visible = true;
+      }
+    }
+    for (const b of this.buildings) {
+      if (b.alive && !seenBldgs.has(b.id)) {
+        b.alive = false;
+        b.selected = false;
+        this.group.remove(b.mesh);
+        if (b.hpEl) { b.hpEl.remove(); b.hpEl = null; }
+      }
+    }
+
+    if (snap.gameOver && !this.gameOver) {
+      // Host perspective VICTORY = Guest DEFEAT, Host DEFEAT = Guest VICTORY
+      const guestResult = snap.gameOver === 'VICTORY' ? 'DEFEAT' : 'VICTORY';
+      this.gameOver = guestResult;
+      if (this.callbacks.onGameOver) this.callbacks.onGameOver(guestResult);
+    }
+  }
+
+  applyRemoteCommand(faction, cmd) {
+    if (!cmd) return;
+    const findUnit = (id) => this.units.find((u) => u.alive && u.id === id && u.faction === faction);
+    const findAny = (id) =>
+      this.units.find((u) => u.alive && u.id === id) ||
+      this.buildings.find((b) => b.alive && b.id === id);
+    const findBldg = (id) => this.buildings.find((b) => b.alive && b.id === id && b.faction === faction);
+
+    if (cmd.action === 'move' || cmd.action === 'attackMove' || cmd.action === 'patrol') {
+      const units = (cmd.unitIds || []).map(findUnit).filter(Boolean);
+      units.forEach((u, i) => {
+        const ord =
+          cmd.action === 'patrol'
+            ? { type: 'patrol', startX: u.x, startZ: u.z, x: cmd.x + (i % 3), z: cmd.z + Math.floor(i / 3), returning: false }
+            : { type: cmd.action, x: cmd.x + ((i % 3) - 1) * 1.5, z: cmd.z + Math.floor(i / 3) * 1.5 };
+        this.orderUnit(u, ord, !!cmd.append);
+      });
+    } else if (cmd.action === 'attack') {
+      const target = findAny(cmd.targetId);
+      if (!target) return;
+      (cmd.unitIds || []).map(findUnit).filter(Boolean).forEach((u) => this.orderUnit(u, { type: 'attack', target }, !!cmd.append));
+    } else if (cmd.action === 'gatherGold') {
+      const mine = this.goldMines.find((m) => m.id === cmd.targetId) || this.findNearestGoldMine(cmd.x, cmd.z);
+      if (!mine) return;
+      (cmd.unitIds || []).map(findUnit).filter(Boolean).forEach((u) => this.orderUnit(u, { type: 'gatherGold', target: mine }, !!cmd.append));
+    } else if (cmd.action === 'gatherLumber') {
+      const tree = this.terrain.trees.find((t) => t.id === cmd.targetId) || this.findNearestTree(cmd.x, cmd.z);
+      if (!tree) return;
+      (cmd.unitIds || []).map(findUnit).filter(Boolean).forEach((u) => this.orderUnit(u, { type: 'gatherLumber', target: tree }, !!cmd.append));
+    } else if (cmd.action === 'build') {
+      const w = findUnit(cmd.workerId);
+      if (w) this.startConstruction(w, cmd.bldgType, cmd.x, cmd.z, !!cmd.queue, cmd.rotY || 0);
+    } else if (cmd.action === 'repair') {
+      const b = findBldg(cmd.targetId);
+      if (!b) return;
+      (cmd.unitIds || []).map(findUnit).filter(Boolean).forEach((u) => this.orderUnit(u, { type: 'build', target: b }, !!cmd.append));
+    } else if (cmd.action === 'train') {
+      const b = findBldg(cmd.bldgId);
+      if (b) this.queueTraining(b, cmd.unitType);
+    } else if (cmd.action === 'upgrade') {
+      const b = findBldg(cmd.bldgId);
+      if (b) this.queueUpgrade(b, cmd.upgradeId);
+    } else if (cmd.action === 'convertGate') {
+      const b = findBldg(cmd.bldgId);
+      if (b) this.convertFenceToGate(b);
+    } else if (cmd.action === 'toggleGateLock') {
+      const b = findBldg(cmd.bldgId);
+      if (b) this.toggleGateLock(b);
+    } else if (cmd.action === 'stop') {
+      (cmd.unitIds || []).map(findUnit).filter(Boolean).forEach((u) => { u.order = null; u.orderQueue = []; });
+    } else if (cmd.action === 'hold') {
+      (cmd.unitIds || []).map(findUnit).filter(Boolean).forEach((u) => this.orderUnit(u, { type: 'hold' }));
+    } else if (cmd.action === 'learnSpell') {
+      const h = findUnit(cmd.heroId);
+      if (h) this.learnHeroSpell(h, cmd.spellId);
+    } else if (cmd.action === 'castSpell') {
+      const h = findUnit(cmd.heroId);
+      const t = cmd.targetId ? findAny(cmd.targetId) : null;
+      if (h) this.castHeroSpell(h, cmd.spellId, t);
+    } else if (cmd.action === 'rally') {
+      const b = findBldg(cmd.bldgId);
+      if (b) {
+        b.rallyX = cmd.x;
+        b.rallyZ = cmd.z;
+        if (cmd.rallyKind === 'mine') {
+          const mine = this.goldMines.find((m) => m.id === cmd.rallyTargetId) || this.findNearestGoldMine(cmd.x, cmd.z);
+          b.rallyTarget = mine ? { kind: 'mine', target: mine } : null;
+        } else if (cmd.rallyKind === 'tree') {
+          const tree = this.terrain.trees.find((t) => t.id === cmd.rallyTargetId) || this.findNearestTree(cmd.x, cmd.z);
+          b.rallyTarget = tree ? { kind: 'tree', target: tree } : null;
+        } else {
+          b.rallyTarget = null;
+        }
+      }
+    }
+  }
+
+  // === HELPERS ===
+  findNearestGoldMine(x, z) {
+    let best = null;
+    let bestD = Infinity;
+    for (const m of this.goldMines) {
+      if (m.gold <= 0) continue;
+      const d = Math.hypot(m.x - x, m.z - z);
+      if (d < bestD) {
+        bestD = d;
+        best = m;
+      }
+    }
+    return best;
+  }
+
+  findNearestTree(x, z) {
+    let best = null;
+    let bestD = Infinity;
+    for (const t of this.terrain.trees) {
+      if (!t.alive) continue;
+      const d = Math.hypot(t.x - x, t.z - z);
+      if (d < bestD) {
+        bestD = d;
+        best = t;
+      }
+    }
+    return best;
+  }
+
+  findNearestDropOff(faction, resourceType, x, z) {
+    let best = null;
+    let bestD = Infinity;
+    for (const b of this.buildings) {
+      if (!b.alive || !b.constructed || b.faction !== faction) continue;
+      const drop = b.type.isDropOff;
+      if (drop === 'both' || drop === resourceType) {
+        const d = Math.hypot(b.x - x, b.z - z);
+        if (d < bestD) {
+          bestD = d;
+          best = b;
+        }
+      }
+    }
+    return best;
+  }
+
+  findNearestEnemy(x, z, faction, maxRange) {
+    let best = null;
+    let bestD = maxRange;
+    for (const u of this.units) {
+      if (!u.alive || u.faction === faction) continue;
+      if (faction === 'PLAYER' && u.faction === 'NEUTRAL') {
+        // Only auto-engage neutral creeps if closer than 8.5
+        const d = Math.hypot(u.x - x, u.z - z);
+        if (d < Math.min(bestD, 8.5)) {
+          bestD = d;
+          best = u;
+        }
+        continue;
+      }
+      const d = Math.hypot(u.x - x, u.z - z);
+      if (d < bestD) {
+        bestD = d;
+        best = u;
+      }
+    }
+    if (!best) {
+      for (const b of this.buildings) {
+        if (!b.alive || b.faction === faction || b.faction === 'NEUTRAL') continue;
+        const d = Math.hypot(b.x - x, b.z - z) - b.radius;
+        if (d < bestD) {
+          bestD = d;
+          best = b;
+        }
+      }
+    }
+    return best;
+  }
+
+  // === MAIN TICK ===
+  update(dt, sunLight, ambientLight) {
+    if (this.gameOver) return;
+    this.stats.timeElapsed += dt;
+
+    // Smooth California Day/Night cycle (atmosphere & lighting driven by main.js updateAtmosphere!)
+    this.dayTime += dt / 180;
+    if (this.dayTime >= 1) {
+      this.dayTime -= 1;
+      this.dayCount++;
+    }
+
+    // Animate Dumpster floating golden crystals & building rooftop beacons
+    const tNow = this.stats.timeElapsed;
+    for (const m of this.goldMines) {
+      if (m.mesh.userData.crystal) {
+        m.mesh.userData.crystal.rotation.y = tNow * 1.8;
+        m.mesh.userData.crystal.position.y = 3.8 + Math.sin(tNow * 2.6) * 0.25;
+      }
+    }
+
+    this.updateBuildings(dt, tNow);
+    this.updateCollapsingBuildings(dt);
+    this.updateUnits(dt);
+    this.updateProjectiles(dt);
+    this.updateVFX(dt);
+    this.physics.interactWithUnits(this.units, dt);
+    this.physics.update(dt, this.buildings);
+
+    // Fog of War refresh (6x/sec for buttery FPS)
+    this.fogTimer += dt;
+    if (this.fogTimer >= 0.16) {
+      this.fogTimer = 0;
+      this.updateFog();
+    }
+  }
+
+  updateFog() {
+    const mine = this.localFaction;
+    const sources = [];
+    for (const u of this.units) {
+      if (u.alive && u.faction === mine) {
+        sources.push({ x: u.x, z: u.z, range: u.type.sightRange });
+      }
+    }
+    for (const b of this.buildings) {
+      if (b.alive && b.faction === mine) {
+        sources.push({ x: b.x, z: b.z, range: b.constructed ? b.type.sightRange : 10 });
+      }
+    }
+    this.terrain.updateFogOfWar(sources);
+
+    // Hide enemy/neutral units inside Fog of War!
+    for (const u of this.units) {
+      if (!u.alive) continue;
+      const vis = u.faction === mine || this.terrain.isVisible(u.x, u.z);
+      u.mesh.visible = vis;
+    }
+    for (const b of this.buildings) {
+      if (!b.alive) continue;
+      b.mesh.visible = b.faction === mine || this.terrain.isExplored(b.x, b.z);
+    }
+    for (const drop of this.itemDrops) {
+      if (drop.alive) drop.mesh.visible = this.terrain.isVisible(drop.x, drop.z);
+    }
+  }
+
+  updateBuildings(dt, tNow) {
+    for (const b of this.buildings) {
+      if (!b.alive) continue;
+      if (b.mesh.userData.beacon) {
+        b.mesh.userData.beacon.rotation.y = tNow * 1.4;
+      }
+      if (b.mesh.userData.flag) {
+        b.mesh.userData.flag.rotation.y = Math.sin(tNow * 5.2) * 0.25;
+      }
+
+      // Animate piece-by-piece spring pop-in during construction + squash-and-stretch settle bounce on completion!
+      if (!b.constructed && b.buildParts && b.buildParts.length > 0) {
+        if (b.mesh.userData.scaffold) {
+          const sy = Math.min(1.08, 0.25 + b.buildProgress * 0.9);
+          b.mesh.userData.scaffold.scale.set(1, sy, 1);
+        }
+        for (let pi = 0; pi < b.buildParts.length; pi++) {
+          const part = b.buildParts[pi];
+          if (b.buildProgress >= part.threshold) {
+            if (!part.revealed) {
+              part.revealed = true;
+              part.obj.visible = true;
+              part.popAge = 0;
+              if (b.mesh.visible) {
+                this.physics.emitSparks(b.x, b.y + Math.max(0.8, part.origY), b.z, 8, {
+                  color: 0xffe066,
+                  colorEnd: 0xff8c00,
+                  speed: 5.5,
+                  bounce: 0.5,
+                  life: 0.45,
+                  scale: 0.75,
+                });
+                this.physics.emitSmoke(b.x, b.y + 0.4, b.z, 3, {
+                  color: 0xa89f91,
+                  colorEnd: 0x5c574f,
+                  speed: 2.5,
+                  life: 0.6,
+                  scale: 0.9,
+                });
+                if (b.faction === this.localFaction) sound.hammerTap();
+              }
+            }
+            part.popAge = Math.min(0.32, part.popAge + dt);
+            const t = part.popAge / 0.32;
+            // Elastic overshoot bounce as each wall/window/roof/sign drops into place!
+            const c1 = 1.70158;
+            const ease = 1 + (c1 + 1) * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+            const sc = Math.max(0.05, ease);
+            part.obj.scale.set(part.origScale.x * sc, part.origScale.y * sc, part.origScale.z * sc);
+            part.obj.position.y = part.origY + (1 - Math.min(1, t * 1.15)) * 1.15;
+          }
+        }
+        continue;
+      }
+
+      if (b.completeBounce > 0) {
+        b.completeBounce = Math.max(0, b.completeBounce - dt);
+        const bt = 1 - b.completeBounce / 0.42;
+        const squash = Math.sin(bt * Math.PI * 2.5) * (1 - bt) * 0.16;
+        b.mesh.userData.body.scale.set(0.82 * (1 - squash * 0.5), 0.82 * (1 + squash), 0.82 * (1 - squash * 0.5));
+        if (b.completeBounce <= 0) b.mesh.userData.body.scale.setScalar(0.82);
+      }
+
+      if (!b.constructed) continue;
+
+      // Smoothly animate Fence Gate doors (auto-open for nearby friendly units, stay shut for enemies!)
+      if (b.isGate) {
+        let shouldOpen = false;
+        if (!b.gateLocked) {
+          let allyNear = false;
+          let enemyNear = false;
+          for (const u of this.units) {
+            if (!u.alive) continue;
+            const d = Math.hypot(u.x - b.x, u.z - b.z);
+            if (u.faction === b.faction && d < 4.8) allyNear = true;
+            else if (u.faction !== b.faction && u.faction !== 'NEUTRAL' && d < 3.6) enemyNear = true;
+          }
+          shouldOpen = allyNear && !enemyNear;
+        }
+        b.gateOpen = shouldOpen;
+        const targetAnim = shouldOpen ? 1 : 0;
+        b.gateAnim = THREE.MathUtils.lerp(b.gateAnim || 0, targetAnim, Math.min(1, dt * 8.5));
+        const swingAngle = b.gateAnim * 1.42;
+        if (b.mesh.userData.gateLeafL) b.mesh.userData.gateLeafL.rotation.y = -swingAngle;
+        if (b.mesh.userData.gateLeafR) b.mesh.userData.gateLeafR.rotation.y = swingAngle;
+      }
+
+      // Always keep buildings firmly planted on the ground (never floating/rising on hit!)
+      if (b.mesh.userData.body) {
+        b.mesh.userData.body.position.y = 0;
+      }
+
+      // Crisp subtle scale-pop bounce when you click/select a building!
+      if (b.selectPop && b.selectPop > 0) {
+        b.selectPop = Math.max(0, b.selectPop - dt * 5.2);
+        const pop = 1 + Math.sin(b.selectPop * Math.PI) * 0.055;
+        b.mesh.userData.body.scale.set(pop, pop, pop);
+      } else if (b.mesh.userData.body.scale.x !== 1) {
+        b.mesh.userData.body.scale.set(1, 1, 1);
+      }
+
+      // Progressive Destructible Building Damage: smoke below 70% HP, sparks below 35% HP!
+      const hpFrac = b.hp / b.maxHp;
+      if (hpFrac < 0.72 && b.mesh.visible) {
+        if (Math.random() < dt * (hpFrac < 0.35 ? 10 : 4.2)) {
+          this.physics.emitSmoke(
+            b.x + (Math.random() - 0.5) * b.radius,
+            b.y + 1.8 + Math.random() * 1.2,
+            b.z + (Math.random() - 0.5) * b.radius,
+            1,
+            { color: hpFrac < 0.35 ? 0x383430 : 0x6b6760, colorEnd: 0x161412, speed: 1.6, life: 1.3, scale: 1.25 }
+          );
+        }
+        if (hpFrac < 0.35) {
+          // Stay 100% planted on the ground (never tilt/lift a corner!) — show crisp damage sparks & smoke
+          b.mesh.userData.body.rotation.z = 0;
+          if (Math.random() < dt * 6.5) {
+            this.physics.emitSparks(
+              b.x + (Math.random() - 0.5) * b.radius,
+              b.y + 1.4 + Math.random() * 1.1,
+              b.z + (Math.random() - 0.5) * b.radius,
+              2,
+              { color: 0xffe066, colorEnd: 0xff3b00, speed: 3.6, upBias: 2.2, bounce: 0.3, life: 0.55 }
+            );
+          }
+        } else {
+          b.mesh.userData.body.rotation.z = 0;
+        }
+      }
+
+      // Training / Upgrade Queue
+      if (b.queue.length > 0) {
+        const cur = b.queue[0];
+        cur.remaining -= dt;
+        if (cur.remaining <= 0) {
+          b.queue.shift();
+          if (cur.kind === 'unit') {
+            const angle = Math.atan2(b.rallyZ - b.z, b.rallyX - b.x);
+            const sx = b.x + Math.cos(angle) * (b.radius + 1.3);
+            const sz = b.z + Math.sin(angle) * (b.radius + 1.3);
+            const spawned = this.spawnUnit(cur.id, sx, sz, b.faction);
+            if (spawned) {
+              if (spawned.type.isHero) {
+                spawned.inventory[0] = ITEMS.street_tacos;
+              }
+              // Classic WC3 Resource Rally Point: newly trained Can Collectors auto-harvest Cans or Newspapers!
+              if (spawned.type.isWorker && b.rallyTarget) {
+                if (b.rallyTarget.kind === 'mine' && b.rallyTarget.target?.gold > 0) {
+                  this.orderUnit(spawned, { type: 'gatherGold', target: b.rallyTarget.target });
+                } else if (b.rallyTarget.kind === 'tree') {
+                  const stack =
+                    b.rallyTarget.target?.alive
+                      ? b.rallyTarget.target
+                      : this.findNearestTree(b.rallyX, b.rallyZ);
+                  if (stack) this.orderUnit(spawned, { type: 'gatherLumber', target: stack });
+                  else this.orderUnit(spawned, { type: 'move', x: b.rallyX, z: b.rallyZ });
+                } else {
+                  this.orderUnit(spawned, { type: 'move', x: b.rallyX, z: b.rallyZ });
+                }
+              } else {
+                this.orderUnit(spawned, { type: 'move', x: b.rallyX, z: b.rallyZ });
+              }
+              if (b.faction === this.localFaction) {
+                this.stats.unitsTrained++;
+                if (b.typeId === 'kfc_taco_bell') sound.tacoBellBong();
+                else if (b.typeId === 'public_library') sound.librarySpawn();
+                else if (spawned.type.isHero) sound.levelUp();
+                else sound.unitReady();
+                sound.playUnitVoice(spawned, 'ready', this.mapConfig.name);
+                this.notify(`${spawned.type.name} ready!`, spawned.type.isHero ? 'gold' : 'info', spawned);
+              }
+            }
+          } else if (cur.kind === 'upgrade') {
+            const res = this.resources[b.faction];
+            res.upgradeLevel++;
+            for (const u of this.units) {
+              if (u.alive && u.faction === b.faction) {
+                u.damage += 3;
+                u.armor += 1;
+              }
+            }
+            if (b.faction === 'PLAYER') {
+              sound.levelUp();
+              this.notify(`Heavy Street Gear Lv.${res.upgradeLevel} complete! (+3 Atk, +1 Armor)`, 'gold', b);
+            }
+          }
+        }
+      }
+
+      // Defensive Tower Auto-Attack
+      if (b.type.damage) {
+        b.attackTimer = Math.max(0, b.attackTimer - dt);
+        if (b.attackTimer <= 0) {
+          const target = this.findNearestEnemy(b.x, b.z, b.faction, b.type.attackRange);
+          if (target) {
+            b.attackTimer = b.type.attackCooldown;
+            this.spawnProjectile(b, target, b.type.projectile || 'bottle', b.type.damage);
+          }
+        }
+      }
+    }
+  }
+
+  // Clean, Grounded Structural Implosion (100% anchored on the ground — straight downward pancaking collapse + clean rubble pile!)
+  updateCollapsingBuildings(dt) {
+    for (let i = this.collapsingBuildings.length - 1; i >= 0; i--) {
+      const c = this.collapsingBuildings[i];
+      c.age += dt;
+      const t = Math.min(1, c.age / c.duration);
+      const body = c.mesh.userData?.body || c.mesh;
+
+      // Stay firmly planted at ground height c.y (ZERO lifting or corner-tilting off the ground!)
+      const shake = (1 - t * 0.55) * 0.12;
+      c.mesh.position.set(
+        c.x + (Math.random() - 0.5) * shake,
+        c.y,
+        c.z + (Math.random() - 0.5) * shake
+      );
+      body.rotation.x = 0;
+      body.rotation.z = 0;
+      // Smooth, weighty downward structural collapse (telescoping straight down into the base!)
+      const easeIn = t * t;
+      body.scale.set(
+        1 + easeIn * 0.06,
+        Math.max(0.14, 1 - easeIn * 0.86),
+        1 + easeIn * 0.06
+      );
+
+      // Clean ground-hugging demolition dust puffs & grounded falling brick chunks
+      if (c.age >= c.nextBlast && !c.shattered) {
+        c.nextBlast += 0.18;
+        const ang = Math.random() * Math.PI * 2;
+        const ox = Math.cos(ang) * c.radius * 0.72;
+        const oz = Math.sin(ang) * c.radius * 0.72;
+        this.physics.emitSmoke(c.x + ox, c.y + 0.35, c.z + oz, 6, {
+          color: 0x9ca3af,
+          colorEnd: 0x4b5563,
+          speed: 2.8,
+          upBias: 0.65,
+          life: 1.05,
+          scale: 1.2,
+        });
+        for (let k = 0; k < 2; k++) {
+          this.physics.spawnDebris(c.x + ox, c.y + 0.65 + (1 - t) * 1.2, c.z + oz, k === 0 ? 0x7c5342 : 0x5c6066, {
+            shape: 'box',
+            scale: 0.34 + Math.random() * 0.28,
+            speed: 3.0,
+            vy: 1.2 + Math.random() * 1.4,
+            restitution: 0.16,
+            life: 2.2,
+          });
+        }
+      }
+
+      // Final Clean Explosion & Grounded Rubble Settlement!
+      if (t >= 1) {
+        this.physics.spawnFlashLight(c.x, c.y + 1.8, c.z, 0xff7a1a, 24, 22, 0.45);
+        this.physics.collapseBuildingMesh(c.mesh, c.x, c.y, c.z, c.radius, this.units);
+        this.group.remove(c.mesh);
+        this.spawnRingVFX(c.x, c.z, c.radius * 2.4, 0xff7b29, 0.46);
+        this.spawnRingVFX(c.x, c.z, c.radius * 1.7, 0xd6d3d1, 0.56);
+        if (this.callbacks.onShake) this.callbacks.onShake(0.45);
+        this.spawnRubbleCrater(c.x, c.y, c.z, c.radius);
+        this.collapsingBuildings.splice(i, 1);
+      }
+    }
+
+    // Update smoldering rubble craters on the concrete alley
+    for (let i = this.rubbleCraters.length - 1; i >= 0; i--) {
+      const r = this.rubbleCraters[i];
+      r.age += dt;
+      if (r.age < 9 && Math.random() < dt * 2.4) {
+        this.physics.emitSmoke(
+          r.x + (Math.random() - 0.5) * r.radius,
+          r.y + 0.35,
+          r.z + (Math.random() - 0.5) * r.radius,
+          1,
+          { color: 0x4b4844, colorEnd: 0x181715, speed: 1.1, upBias: 1.4, life: 1.4, scale: 1.1 }
+        );
+      }
+      if (r.age >= r.duration) {
+        this.group.remove(r.group);
+        this.rubbleCraters.splice(i, 1);
+      } else if (r.age > r.duration - 2.5) {
+        const fade = Math.max(0.01, (r.duration - r.age) / 2.5);
+        r.group.scale.setScalar(fade);
+      }
+    }
+  }
+
+  spawnRubbleCrater(x, y, z, radius) {
+    const g = new THREE.Group();
+    const padGeo = new THREE.CircleGeometry(radius * 0.96, 16);
+    padGeo.rotateX(-Math.PI / 2);
+    const pad = new THREE.Mesh(
+      padGeo,
+      new THREE.MeshStandardMaterial({ color: 0x57534e, roughness: 0.95, transparent: true, opacity: 0.72 })
+    );
+    pad.position.y = 0.05;
+    g.add(pad);
+
+    const slabMat = new THREE.MeshStandardMaterial({ color: 0x5c5750, roughness: 0.92 });
+    const brickMat = new THREE.MeshStandardMaterial({ color: 0x7c4a38, roughness: 0.9 });
+    for (let k = 0; k < 7; k++) {
+      const ang = (k / 7) * Math.PI * 2 + Math.random() * 0.4;
+      const dist = (0.25 + Math.random() * 0.65) * radius;
+      const chunk = new THREE.Mesh(
+        new THREE.BoxGeometry(0.55 + Math.random() * 0.6, 0.25 + Math.random() * 0.35, 0.45 + Math.random() * 0.5),
+        k % 2 === 0 ? slabMat : brickMat
+      );
+      chunk.position.set(Math.cos(ang) * dist, 0.16, Math.sin(ang) * dist);
+      chunk.rotation.set(Math.random() * 0.6, Math.random() * 3, Math.random() * 0.6);
+      chunk.castShadow = chunk.receiveShadow = true;
+      g.add(chunk);
+    }
+    g.position.set(x, y, z);
+    this.group.add(g);
+    this.rubbleCraters.push({ group: g, x, y, z, radius, age: 0, duration: 16 });
+  }
+
+  updateUnits(dt) {
+    for (const u of this.units) {
+      if (!u.alive) continue;
+
+      // Cooldowns & regen
+      u.attackTimer = Math.max(0, u.attackTimer - dt);
+      u.swingTimer = Math.max(0, u.swingTimer - dt);
+      u.hasteTimer = Math.max(0, u.hasteTimer - dt);
+      if (u.type.isHero || u.maxMana > 0) {
+        if (u.type.isHero) {
+          for (const sid of Object.keys(u.spellCooldowns)) {
+            u.spellCooldowns[sid] = Math.max(0, u.spellCooldowns[sid] - dt);
+          }
+          u.hp = Math.min(u.maxHp, u.hp + (u.type.hpRegen || 1.5) * dt);
+          if (u.mesh.userData.aura) u.mesh.userData.aura.rotation.z += dt * 0.8;
+        }
+        u.mana = Math.min(u.maxMana, u.mana + (u.type.manaRegen || 1.2) * dt);
+      }
+
+      // Hero Passive Aura HP regen for friendly units (supports all 5 Roommate Heroes!)
+      if (u.faction === 'PLAYER' && u.hp < u.maxHp) {
+        for (const h of this.units) {
+          if (h.alive && h.faction === 'PLAYER' && h.type.isHero) {
+            let applied = false;
+            for (const spId of h.type.spells || []) {
+              const sp = HERO_SPELLS[spId];
+              if (sp?.effectType === 'passiveAura') {
+                const alvl = h.spellLevels[spId] || 0;
+                if (alvl > 0 && Math.hypot(h.x - u.x, h.z - u.z) <= sp.radius) {
+                  u.hp = Math.min(u.maxHp, u.hp + sp.regenBonus[alvl - 1] * dt);
+                  applied = true;
+                  break;
+                }
+              }
+            }
+            if (applied) break;
+          }
+        }
+      }
+
+      // Dedicated Alley Medic Auto-Cast Heal (Warcraft III Priest style!)
+      if (u.type.isHealer) {
+        u.autoHealTimer -= dt;
+        const cost = u.type.healCost || 10;
+        if (u.autoHealTimer <= 0 && u.mana >= cost) {
+          // Pick the MOST injured friendly unit/Hero within healRange!
+          let bestAlly = null;
+          let lowestPct = 0.96;
+          for (const ally of this.units) {
+            if (
+              ally.alive &&
+              ally.faction === u.faction &&
+              ally.hp < ally.maxHp &&
+              Math.hypot(ally.x - u.x, ally.z - u.z) <= (u.type.healRange || 12)
+            ) {
+              const pct = ally.hp / ally.maxHp;
+              if (pct < lowestPct) {
+                lowestPct = pct;
+                bestAlly = ally;
+              }
+            }
+          }
+          if (bestAlly) {
+            u.autoHealTimer = u.type.healCooldown || 1.35;
+            u.mana -= cost;
+            u.rotation = Math.atan2(bestAlly.x - u.x, bestAlly.z - u.z);
+            u.swingTimer = 0.3;
+            const amt = Math.min(bestAlly.maxHp - bestAlly.hp, u.type.healAmount || 45);
+            bestAlly.hp += amt;
+            this.spawnPillarVFX(bestAlly.x, bestAlly.z, 0x4dff88, 0.48);
+            this.physics.emitSparks(bestAlly.x, bestAlly.y + 0.9, bestAlly.z, 18, {
+              color: 0x4dff88,
+              colorEnd: 0xa7f3d0,
+              speed: 3.6,
+              upBias: 4.5,
+              gravity: 2.0,
+              bounce: 0,
+              swirl: 7.0,
+              life: 0.72,
+            });
+            this.spawnFloatingText(bestAlly.x, bestAlly.y + 2.5, bestAlly.z, `+${Math.round(amt)} HP`, '#5cff8d');
+            if (u.faction === this.localFaction) sound.spellCast();
+          }
+        }
+      }
+
+      // Stun check
+      if (u.stunTimer > 0) {
+        u.stunTimer -= dt;
+        continue;
+      }
+
+      // Neutral Creep leashing back to camp
+      if (u.faction === 'NEUTRAL' && u.homeX !== undefined) {
+        const distHome = Math.hypot(u.x - u.homeX, u.z - u.homeZ);
+        if (distHome > 18) {
+          u.order = { type: 'move', x: u.homeX, z: u.homeZ };
+        }
+      }
+
+      let moving = false;
+
+      // Advance queued orders if idle
+      if (!u.order && u.orderQueue.length > 0) {
+        u.order = u.orderQueue.shift();
+      }
+
+      const ord = u.order;
+      if (!ord) {
+        // Idle auto-acquire nearby enemies (non-workers)
+        if (!u.type.isWorker) {
+          const enemy = this.findNearestEnemy(u.x, u.z, u.faction, u.faction === 'NEUTRAL' ? 6.2 : 12);
+          if (enemy && !(u.faction === 'NEUTRAL' && enemy.type?.isWorker)) {
+            this.performCombatStep(u, enemy, dt, false);
+          }
+        }
+      } else if (ord.type === 'hold') {
+        const enemy = this.findNearestEnemy(u.x, u.z, u.faction, u.type.attackRange + 0.6);
+        if (enemy) this.performCombatStep(u, enemy, dt, true);
+      } else if (ord.type === 'move') {
+        moving = this.moveToward(u, ord.x, ord.z, dt, 0.7);
+        if (!moving) u.order = null;
+      } else if (ord.type === 'patrol') {
+        const enemy = this.findNearestEnemy(u.x, u.z, u.faction, 12);
+        if (enemy) {
+          moving = this.performCombatStep(u, enemy, dt, false);
+        } else {
+          const destX = ord.returning ? ord.startX : ord.x;
+          const destZ = ord.returning ? ord.startZ : ord.z;
+          moving = this.moveToward(u, destX, destZ, dt, 0.9);
+          if (!moving) ord.returning = !ord.returning;
+        }
+      } else if (ord.type === 'attackMove') {
+        const enemy = this.findNearestEnemy(u.x, u.z, u.faction, 13.5);
+        if (enemy) {
+          moving = this.performCombatStep(u, enemy, dt, false);
+        } else {
+          moving = this.moveToward(u, ord.x, ord.z, dt, 0.9);
+          if (!moving) u.order = null;
+        }
+      } else if (ord.type === 'healFollow') {
+        const ally = ord.target;
+        if (!ally || !ally.alive) {
+          u.order = null;
+        } else {
+          const dist = Math.hypot(ally.x - u.x, ally.z - u.z);
+          if (dist > (u.type.healRange || 12) * 0.72) {
+            moving = this.moveToward(u, ally.x, ally.z, dt, (u.type.healRange || 12) * 0.6);
+          }
+        }
+      } else if (ord.type === 'attack') {
+        if (!ord.target || !ord.target.alive) {
+          u.order = null;
+        } else {
+          moving = this.performCombatStep(u, ord.target, dt, false);
+        }
+      } else if (ord.type === 'castSpell') {
+        if (!ord.target || !ord.target.alive) {
+          u.order = null;
+        } else {
+          const sp = HERO_SPELLS[ord.spellId];
+          const dist = Math.hypot(ord.target.x - u.x, ord.target.z - u.z);
+          if (dist <= sp.range) {
+            u.order = null;
+            this.castHeroSpell(u, ord.spellId, ord.target);
+          } else {
+            moving = this.moveToward(u, ord.target.x, ord.target.z, dt, sp.range * 0.9);
+          }
+        }
+      } else if (ord.type === 'pickupItem') {
+        if (!ord.target || !ord.target.alive || !u.type.isHero) {
+          u.order = null;
+        } else {
+          const dist = Math.hypot(ord.target.x - u.x, ord.target.z - u.z);
+          if (dist <= 2.1) {
+            const freeSlot = u.inventory.findIndex((s) => s === null);
+            if (freeSlot !== -1) {
+              u.inventory[freeSlot] = ord.target.item;
+              ord.target.alive = false;
+              this.group.remove(ord.target.mesh);
+              this.recalcHeroItemBonuses(u);
+              sound.gold();
+              this.spawnFloatingText(u.x, u.y + 2.8, u.z, `Picked up ${ord.target.item.name}!`, '#ffd854');
+            } else {
+              this.notify('Hero inventory full (6/6)!', 'danger');
+            }
+            u.order = null;
+          } else {
+            moving = this.moveToward(u, ord.target.x, ord.target.z, dt, 1.5);
+          }
+        }
+      } else if (ord.type === 'build' || ord.type === 'repair') {
+        const b = ord.target;
+        if (!b || !b.alive) {
+          u.order = null;
+        } else {
+          const dist = Math.hypot(b.x - u.x, b.z - u.z);
+          if (dist > b.radius + u.radius + 1.1) {
+            moving = this.moveToward(u, b.x, b.z, dt, b.radius + u.radius + 0.7);
+          } else {
+            u.rotation = Math.atan2(b.x - u.x, b.z - u.z);
+            u.swingTimer = 0.25;
+            if (!b.constructed) {
+              if (Math.random() < dt * 4.5) {
+                this.physics.emitSparks(u.x + (b.x - u.x) * 0.5, b.y + 1.1, u.z + (b.z - u.z) * 0.5, 4, {
+                  color: 0xffe066,
+                  colorEnd: 0xff8c00,
+                  speed: 4.8,
+                  bounce: 0.55,
+                  life: 0.45,
+                  scale: 0.65,
+                });
+                if (Math.random() < 0.35) {
+                  this.physics.spawnDebris(b.x + (Math.random() - 0.5) * b.radius, b.y + 1.2, b.z + (Math.random() - 0.5) * b.radius, 0xa87948, {
+                    shape: 'box',
+                    scale: 0.22,
+                    speed: 4.5,
+                    life: 1.1,
+                  });
+                }
+              }
+              b.buildProgress = Math.min(1, b.buildProgress + dt / b.type.buildTime);
+              b.hp = Math.min(b.maxHp, b.hp + (b.maxHp / b.type.buildTime) * dt);
+              if (b.buildProgress >= 1) {
+                b.constructed = true;
+                b.hp = b.maxHp;
+                b.completeBounce = 0.42;
+                // Snap all parts cleanly to final transforms
+                if (b.buildParts) {
+                  for (const part of b.buildParts) {
+                    part.obj.visible = true;
+                    part.obj.position.y = part.origY;
+                    part.obj.scale.copy(part.origScale);
+                  }
+                }
+                b.mesh.userData.body.scale.setScalar(0.82);
+                if (b.mesh.userData.scaffold) {
+                  b.mesh.userData.scaffold.visible = false;
+                  // Blast wooden scaffolding planks outward on completion!
+                  for (let k = 0; k < 6; k++) {
+                    this.physics.spawnDebris(
+                      b.x + (Math.random() - 0.5) * b.radius * 1.4,
+                      b.y + 1.4 + Math.random() * 1.2,
+                      b.z + (Math.random() - 0.5) * b.radius * 1.4,
+                      0x9c6e3b,
+                      { shape: 'box', scale: 0.32, speed: 6.5, life: 1.8 }
+                    );
+                  }
+                }
+                this.spawnRingVFX(b.x, b.z, b.radius * 1.9, 0xffd854, 0.55);
+                this.physics.emitSmoke(b.x, b.y + 0.35, b.z, 12, {
+                  color: 0xc2b8a3,
+                  colorEnd: 0x6b655c,
+                  speed: 5.2,
+                  upBias: 0.8,
+                  life: 0.85,
+                  scale: 1.15,
+                });
+                u.order = null;
+                if (b.faction === this.localFaction) {
+                  this.stats.buildingsBuilt++;
+                  if (b.typeId === 'kfc_taco_bell') sound.tacoBellBong();
+                  else if (b.typeId === 'street_wall') sound.wallClank();
+                  else sound.buildComplete();
+                  if (this.callbacks.onShake) this.callbacks.onShake(0.16);
+                  this.notify(`${b.type.name} complete!`, 'gold', b);
+                }
+                // Auto-resume building any remaining unfinished Fence or Structure nearby!
+                if (u.orderQueue.length === 0) {
+                  const nextUnfinished = this.findNearestUnfinishedBuilding(u.faction, u.x, u.z, 45);
+                  if (nextUnfinished) {
+                    u.order = { type: 'build', target: nextUnfinished };
+                  }
+                }
+              }
+            } else if (b.hp < b.maxHp) {
+              b.hp = Math.min(b.maxHp, b.hp + 45 * dt);
+              if (b.hp >= b.maxHp) u.order = null;
+            } else {
+              u.order = null;
+            }
+          }
+        }
+      } else if (ord.type === 'gatherGold') {
+        moving = this.updateGatherGold(u, ord, dt);
+      } else if (ord.type === 'gatherLumber') {
+        moving = this.updateGatherLumber(u, ord, dt);
+      }
+
+      // Physics knockback impulse integration (from explosions, charges & heavy Hero strikes!)
+      if (u.kbVx || u.kbVz || u.kbVy || u.kbHeight) {
+        u.x += (u.kbVx || 0) * dt;
+        u.z += (u.kbVz || 0) * dt;
+        const kDrag = Math.pow(0.84, dt * 60);
+        u.kbVx = (u.kbVx || 0) * kDrag;
+        u.kbVz = (u.kbVz || 0) * kDrag;
+        if (Math.hypot(u.kbVx, u.kbVz) < 0.15) { u.kbVx = 0; u.kbVz = 0; }
+        u.kbVy = (u.kbVy || 0) - 24 * dt;
+        u.kbHeight = Math.max(0, (u.kbHeight || 0) + u.kbVy * dt);
+        if (u.kbHeight <= 0) { u.kbHeight = 0; u.kbVy = 0; }
+        const limit = MAP_SIZE * 0.48;
+        u.x = Math.max(-limit, Math.min(limit, u.x));
+        u.z = Math.max(-limit, Math.min(limit, u.z));
+      }
+
+      // Soft separation between units + blocking by buildings/walls!
+      this.applyCollisions(u, dt);
+
+      // Update 3D transform & FULL PROCEDURAL CHARACTER ANIMATION LIBRARY!
+      // States: Stunned Dizzy | Airborne Knockback Flail | Melee/Throw/Cast Attack | Build/Gather Work | Run/Sprint | Idle Breathing + Look-Around
+      u.y = this.terrain.getHeight(u.x, u.z);
+      u.mesh.position.set(u.x, u.y + (u.kbHeight || 0), u.z);
+      u.mesh.rotation.y = u.rotation;
+
+      const ud = u.mesh.userData;
+      const tAnim = this.stats.timeElapsed + (u.animPhase || (u.animPhase = Math.random() * 12));
+      const isGatheringCans = !moving && u.order?.type === 'gatherGold' && !u.carryType;
+      const isGatheringPapers = !moving && u.order?.type === 'gatherLumber' && !u.carryType;
+      const isBuildingWork = !moving && (u.order?.type === 'build' || u.order?.type === 'repair');
+      const isWorking = isGatheringCans || isGatheringPapers || isBuildingWork;
+      const isAirborne = (u.kbHeight || 0) > 0.12;
+      const isAttacking = u.swingTimer > 0 && !isWorking;
+
+      // Toggle visible carried resource props on Can Collectors (shiny Cans in sack, Newspaper bundle in arms, Can in claw!)
+      if (ud.carryCans) ud.carryCans.visible = u.carryType === 'gold' && u.carryAmount > 0;
+      if (ud.carryPapers) {
+        ud.carryPapers.visible =
+          (u.carryType === 'lumber' && u.carryAmount > 0) ||
+          (isGatheringPapers && u.gatherTimer > 1.25);
+      }
+      if (ud.heldCan) {
+        // Show aluminum can clamped inside the grabber claw during the lift/toss half of each scoop!
+        const scoopPhase = (u.gatherTimer % 0.78) / 0.78;
+        ud.heldCan.visible = isGatheringCans && scoopPhase > 0.42;
+      }
+
+      if (ud.stunStars) {
+        ud.stunStars.visible = u.stunTimer > 0;
+        if (u.stunTimer > 0) ud.stunStars.rotation.y += dt * 7.5;
+      }
+
+      if (ud.cigEmber && u.mesh.visible && Math.random() < dt * 4.5) {
+        // Wispy cigarette smoke rising gently off Tyler Pitterle's lit cigarette!
+        const cPos = new THREE.Vector3();
+        ud.cigEmber.getWorldPosition(cPos);
+        this.physics.emitSmoke(cPos.x, cPos.y + 0.05, cPos.z, 1, {
+          color: 0xd1d5db,
+          colorEnd: 0x6b7280,
+          speed: 0.45,
+          upBias: 1.4,
+          gravity: 0.9,
+          life: 0.85,
+          scale: 0.34,
+        });
+      }
+
+      if (u.stunTimer > 0) {
+        // Stunned dizzy sway!
+        ud.body.rotation.z = Math.sin(tAnim * 9) * 0.22;
+        ud.body.rotation.x = Math.cos(tAnim * 7) * 0.1;
+        if (ud.headPivot) ud.headPivot.rotation.y = Math.sin(tAnim * 10) * 0.45;
+      } else if (isAirborne) {
+        // Launched airborne by explosion/knockback — arms & legs flailing!
+        ud.body.rotation.x = -0.32;
+        if (ud.leftArm) ud.leftArm.rotation.x = -2.4 + Math.sin(tAnim * 24) * 0.4;
+        if (ud.weaponPivot) ud.weaponPivot.rotation.x = -2.2 + Math.cos(tAnim * 24) * 0.4;
+        if (ud.leftLeg && ud.rightLeg) {
+          ud.leftLeg.rotation.x = Math.sin(tAnim * 22) * 0.7;
+          ud.rightLeg.rotation.x = -Math.sin(tAnim * 22) * 0.7;
+        }
+      } else if (moving) {
+        if (u.typeId === 'tyler_pitterle') {
+          // TYLER PITTERLE'S SKETCHY SKATEBOARD CARVE + MONGO PUSH: leaning side-to-side carving, spinning skate wheels & paranoid head-checks!
+          u.animTime += dt * 11.5;
+          const carve = Math.sin(u.animTime * 0.75);
+          const pushKick = Math.max(0, Math.sin(u.animTime));
+          ud.body.position.y = 0.04 + pushKick * 0.14;
+          ud.body.rotation.z = carve * 0.24; // sketchy carving lean!
+          ud.body.rotation.x = 0.2 + pushKick * 0.08;
+          ud.body.rotation.y = carve * 0.22;
+          if (ud.leftLeg && ud.rightLeg) {
+            ud.leftLeg.rotation.x = -0.15;
+            ud.rightLeg.rotation.x = pushKick * 0.78 - 0.15; // back foot kicking/pushing the skateboard!
+          }
+          if (ud.leftArm) {
+            ud.leftArm.rotation.x = -0.55 + carve * 0.45;
+            ud.leftArm.rotation.z = 0.38 + Math.abs(carve) * 0.25;
+          }
+          if (ud.weaponPivot) {
+            ud.weaponPivot.rotation.x = isAttacking ? -Math.sin(u.swingTimer * 22) * 1.65 : -0.45 - carve * 0.4;
+          }
+          if (ud.headPivot) {
+            ud.headPivot.rotation.y = Math.sin(u.animTime * 0.55) * 0.62;
+          }
+          if (ud.wheels && ud.wheels.length) {
+            for (let wi = 0; wi < ud.wheels.length; wi++) ud.wheels[wi].rotation.x += dt * 22;
+          }
+          if (ud.cape) ud.cape.rotation.x = 0.48 + Math.abs(carve) * 0.22;
+        } else {
+        // Lively Run / Sprint Cycle with opposite arm & leg stride, forward lean & occasional dusty boot puff!
+        const sprintBoost = u.hasteTimer > 0 || u.typeId === 'cart_charger' ? 1.38 : 1.0;
+        u.animTime += dt * 12.2 * sprintBoost;
+        const swing = Math.sin(u.animTime);
+        ud.body.position.y = Math.abs(swing) * 0.23;
+        ud.body.rotation.z = u.typeId === 'jason_schmidt' ? swing * 0.2 : swing * 0.065;
+        ud.body.rotation.x = THREE.MathUtils.lerp(ud.body.rotation.x, 0.14 * sprintBoost, 0.2);
+        if (ud.leftLeg && ud.rightLeg) {
+          ud.leftLeg.rotation.x = swing * 0.68;
+          ud.rightLeg.rotation.x = -swing * 0.68;
+        }
+        if (ud.leftArm) {
+          // Wrap both arms forward when hauling a stack of newspapers!
+          ud.leftArm.rotation.x = u.carryType === 'lumber' ? -1.05 : -swing * 0.65;
+          ud.leftArm.rotation.z = u.carryType === 'lumber' ? -0.22 : 0.12;
+        }
+        if (ud.weaponPivot) {
+          ud.weaponPivot.rotation.x = isAttacking
+            ? -Math.sin(u.swingTimer * 22) * 1.65
+            : u.carryType === 'lumber'
+            ? -1.05
+            : swing * 0.5;
+        }
+        if (ud.headPivot) {
+          ud.headPivot.rotation.y = swing * 0.08;
+        }
+        if (ud.cape) {
+          ud.cape.rotation.x = 0.38 + Math.abs(swing) * 0.26;
+        }
+        if (ud.wheels && ud.wheels.length) {
+          for (let wi = 0; wi < ud.wheels.length; wi++) ud.wheels[wi].rotation.x += dt * 16 * sprintBoost;
+        }
+        // Subtle dusty alley footstep puffs when sprinting!
+        if (u.mesh.visible && Math.random() < dt * (u.typeId === 'cart_charger' ? 12 : 3.2)) {
+          this.physics.emitSmoke(u.x, u.y + 0.12, u.z, 1, {
+            color: 0x7c766c,
+            colorEnd: 0x45413b,
+            speed: 0.9,
+            upBias: 0.4,
+            gravity: 0.8,
+            life: 0.45,
+            scale: 0.45,
+          });
+        }
+        }
+      } else if (isAttacking) {
+        // Dramatic Attack Windup -> Forward Lunge Cleave / Heave!
+        const atkPhase = Math.sin((1 - u.swingTimer / 0.3) * Math.PI);
+        ud.body.rotation.x = atkPhase * 0.28;
+        ud.body.rotation.y = Math.sin(u.swingTimer * 18) * 0.32;
+        ud.body.position.y = atkPhase * 0.15;
+        if (ud.weaponPivot) ud.weaponPivot.rotation.x = -atkPhase * 2.1;
+        if (ud.leftArm) ud.leftArm.rotation.x = atkPhase * 0.85;
+      } else if (isGatheringCans) {
+        // Expressive 3-Phase Dumpster Diving & Can-Scooping Animation:
+        // Dive forward into dumpster -> clamp shiny can in grabber claw -> heave over shoulder into sack!
+        const cyc = (u.gatherTimer % 0.78) / 0.78;
+        if (cyc < 0.45) {
+          // Reaching & rummaging deep into dumpster!
+          const p = cyc / 0.45;
+          const wiggle = Math.sin(p * Math.PI * 3) * 0.14;
+          ud.body.rotation.x = 0.42 + Math.sin(p * Math.PI) * 0.14;
+          ud.body.rotation.y = wiggle;
+          ud.body.position.y = -0.06;
+          if (ud.weaponPivot) ud.weaponPivot.rotation.x = -1.35 + wiggle;
+          if (ud.leftArm) ud.leftArm.rotation.x = -1.1 - wiggle;
+          if (ud.headPivot) ud.headPivot.rotation.x = 0.25;
+        } else {
+          // Lifting shiny can up & flicking it backward over shoulder into the recycling sack!
+          const p = (cyc - 0.45) / 0.55;
+          const arc = Math.sin(p * Math.PI);
+          ud.body.rotation.x = THREE.MathUtils.lerp(0.42, -0.14, p);
+          ud.body.rotation.y = -arc * 0.24;
+          ud.body.position.y = arc * 0.12;
+          if (ud.weaponPivot) ud.weaponPivot.rotation.x = THREE.MathUtils.lerp(-1.35, -2.75, p);
+          if (ud.leftArm) ud.leftArm.rotation.x = THREE.MathUtils.lerp(-1.1, -0.25, p);
+          if (ud.headPivot) ud.headPivot.rotation.x = -arc * 0.2;
+        }
+      } else if (isGatheringPapers) {
+        // Expressive Newspaper Bundling Animation:
+        // Crouch down -> grab stack with both arms -> tug & hoist crisp DAILY NEWS bundle to chest!
+        const p = Math.min(1, u.gatherTimer / 2.1);
+        if (p < 0.62) {
+          const tug = Math.sin(p * Math.PI * 5);
+          ud.body.rotation.x = 0.48 + Math.abs(tug) * 0.12;
+          ud.body.position.y = -0.14 + Math.abs(tug) * 0.07;
+          if (ud.leftArm) {
+            ud.leftArm.rotation.x = -1.25 - tug * 0.22;
+            ud.leftArm.rotation.z = -0.26;
+          }
+          if (ud.weaponPivot) ud.weaponPivot.rotation.x = -1.25 + tug * 0.22;
+          if (ud.headPivot) ud.headPivot.rotation.x = 0.28;
+          if (ud.leftLeg && ud.rightLeg) {
+            ud.leftLeg.rotation.x = -0.28;
+            ud.rightLeg.rotation.x = -0.28;
+          }
+        } else {
+          // Stand tall & hoist the freshly grabbed DAILY NEWS bundle in both arms!
+          const lift = (p - 0.62) / 0.38;
+          ud.body.rotation.x = THREE.MathUtils.lerp(0.48, -0.06, lift);
+          ud.body.position.y = THREE.MathUtils.lerp(-0.12, 0.08, lift);
+          if (ud.leftArm) {
+            ud.leftArm.rotation.x = -1.1;
+            ud.leftArm.rotation.z = -0.24;
+          }
+          if (ud.weaponPivot) ud.weaponPivot.rotation.x = -1.1;
+          if (ud.headPivot) ud.headPivot.rotation.x = THREE.MathUtils.lerp(0.25, 0, lift);
+          if (ud.leftLeg && ud.rightLeg) {
+            ud.leftLeg.rotation.x = THREE.MathUtils.lerp(-0.28, 0, lift);
+            ud.rightLeg.rotation.x = THREE.MathUtils.lerp(-0.28, 0, lift);
+          }
+        }
+      } else if (isBuildingWork) {
+        // Worker Construction Hammering!
+        const wSwing = Math.sin(tAnim * 13);
+        ud.body.rotation.x = 0.18 + Math.abs(wSwing) * 0.18;
+        ud.body.position.y = Math.abs(wSwing) * 0.08;
+        if (ud.weaponPivot) ud.weaponPivot.rotation.x = -0.7 - wSwing * 0.95;
+        if (ud.leftArm) ud.leftArm.rotation.x = -0.45 + wSwing * 0.5;
+        if (ud.headPivot) ud.headPivot.rotation.x = wSwing * 0.15;
+      } else {
+        // Expressive Idle Breathing, Weight-Shift & Street Look-Around!
+        const breath = Math.sin(tAnim * 2.4);
+        const look = Math.sin(tAnim * 0.85) * Math.cos(tAnim * 0.45);
+        ud.body.position.y = THREE.MathUtils.lerp(ud.body.position.y, Math.max(0, breath * 0.045), 0.18);
+        ud.body.rotation.z = THREE.MathUtils.lerp(ud.body.rotation.z, Math.sin(tAnim * 1.1) * 0.025, 0.15);
+        ud.body.rotation.x = THREE.MathUtils.lerp(ud.body.rotation.x, 0, 0.18);
+        ud.body.rotation.y = THREE.MathUtils.lerp(ud.body.rotation.y, 0, 0.2);
+        if (ud.leftLeg && ud.rightLeg) {
+          ud.leftLeg.rotation.x *= 0.82;
+          ud.rightLeg.rotation.x *= 0.82;
+        }
+        if (ud.leftArm) {
+          ud.leftArm.rotation.x = THREE.MathUtils.lerp(ud.leftArm.rotation.x, breath * 0.08, 0.15);
+          ud.leftArm.rotation.z = 0.08 + breath * 0.04;
+        }
+        if (ud.weaponPivot) {
+          ud.weaponPivot.rotation.x = THREE.MathUtils.lerp(ud.weaponPivot.rotation.x, -0.1 + breath * 0.09, 0.15);
+        }
+        if (ud.headPivot) {
+          ud.headPivot.rotation.y = THREE.MathUtils.lerp(ud.headPivot.rotation.y, look * 0.36, 0.12);
+          ud.headPivot.rotation.x = THREE.MathUtils.lerp(ud.headPivot.rotation.x, breath * 0.05, 0.12);
+        }
+        if (ud.cape) {
+          ud.cape.rotation.x = THREE.MathUtils.lerp(ud.cape.rotation.x, 0.2 + breath * 0.06, 0.12);
+        }
+      }
+      if (ud.glowDisc) {
+        ud.glowDisc.rotation.z -= dt * 0.55;
+      }
+      // Snappy tactile scale-pop bounce when you click/select a unit or hero!
+      if (u.selectPop && u.selectPop > 0) {
+        u.selectPop = Math.max(0, u.selectPop - dt * 5.5);
+        const pop = 1 + Math.sin(u.selectPop * Math.PI) * 0.12;
+        u.mesh.scale.setScalar(pop);
+      } else if (u.mesh.scale.x !== 1) {
+        u.mesh.scale.setScalar(1);
+      }
+    }
+  }
+
+  performCombatStep(u, target, dt, holdOnly) {
+    const dist = Math.hypot(target.x - u.x, target.z - u.z) - (target.radius || 0.7);
+    if (dist <= u.type.attackRange) {
+      u.rotation = Math.atan2(target.x - u.x, target.z - u.z);
+      if (u.attackTimer <= 0) {
+        u.attackTimer = u.type.attackCooldown;
+        u.swingTimer = 0.28;
+        if (u.type.projectile) {
+          this.spawnProjectile(u, target, u.type.projectile, u.damage);
+          if (u.typeId === 'warthog' && Math.random() < 0.55) sound.warthogYell(0.9);
+        } else {
+          if (u.typeId === 'hans_moleman' && Math.random() < 0.6) sound.molemanGrunt(0.95);
+          else if (u.faction === 'PLAYER' || target.faction === 'PLAYER') sound.hit();
+          this.damageEntity(target, u.damage, u);
+        }
+      }
+      return false;
+    } else if (!holdOnly) {
+      return this.moveToward(u, target.x, target.z, dt, u.type.attackRange * 0.85);
+    }
+    return false;
+  }
+
+  // Assign each worker a unique, non-overlapping perimeter slot around a Dumpster (or Drop-Off)
+  // so Can Collectors fan out neatly shoulder-to-shoulder instead of piling on top of each other!
+  getWorkerRingSlot(target, worker, extraPad = 0.55, isMine = true) {
+    const peers = this.units.filter(
+      (o) =>
+        o.alive &&
+        o.type.isWorker &&
+        o.faction === worker.faction &&
+        o.order &&
+        (isMine
+          ? o.order.type === 'gatherGold' && o.order.target === target
+          : o.order.type === 'gatherGold' || o.order.type === 'gatherLumber')
+    );
+    peers.sort((a, b) => (a.id < b.id ? -1 : 1));
+    const idx = Math.max(0, peers.indexOf(worker));
+
+    // Face the center of the fan toward the nearest drop-off (for mines) or toward the worker's mine (for drop-offs)
+    let baseAngle = Math.PI * 0.25;
+    if (isMine) {
+      const drop = this.findNearestDropOff(worker.faction, 'gold', target.x, target.z);
+      if (drop) baseAngle = Math.atan2(drop.z - target.z, drop.x - target.x);
+    } else {
+      const mine = this.findNearestGoldMine(target.x, target.z);
+      if (mine) baseAngle = Math.atan2(mine.z - target.z, mine.x - target.x);
+    }
+
+    // Fan slots outward alternating left/right around the perimeter: 0, +1, -1, +2, -2, +3, -3...
+    const stepIdx = idx === 0 ? 0 : (idx % 2 === 1 ? 1 : -1) * Math.ceil(idx / 2);
+    const angle = baseAngle + stepIdx * 0.62;
+    const dist = (target.radius || 2.6) + worker.radius + extraPad;
+    return {
+      x: target.x + Math.cos(angle) * dist,
+      z: target.z + Math.sin(angle) * dist,
+    };
+  }
+
+  updateGatherGold(u, ord, dt) {
+    const mine = ord.target;
+    if (!mine || mine.gold <= 0) {
+      u.order = null;
+      return false;
+    }
+    if (u.carryType === 'gold' && u.carryAmount > 0) {
+      const drop = this.findNearestDropOff(u.faction, 'gold', u.x, u.z);
+      if (!drop) {
+        u.order = null;
+        return false;
+      }
+      const dist = Math.hypot(drop.x - u.x, drop.z - u.z);
+      if (dist <= drop.radius + u.radius + 1.65) {
+        const mult = this.getUpkeep(u.faction).rate;
+        const earned = Math.max(1, Math.round(u.carryAmount * mult));
+        this.resources[u.faction].gold += earned;
+        if (u.faction === 'PLAYER') {
+          this.stats.cashEarned += earned;
+          this.spawnFloatingText(u.x, u.y + 2.4, u.z, `+${earned} Cans`, '#ffd44d');
+          sound.gold();
+        }
+        u.carryAmount = 0;
+        u.carryType = null;
+        u.path = null;
+        return false;
+      }
+      const slot = this.getWorkerRingSlot(drop, u, 0.75, false);
+      return this.moveToward(u, slot.x, slot.z, dt, 0.85, drop.id);
+    } else {
+      const slot = this.getWorkerRingSlot(mine, u, 0.6, true);
+      const distSlot = Math.hypot(slot.x - u.x, slot.z - u.z);
+      const distMine = Math.hypot(mine.x - u.x, mine.z - u.z);
+      if (distSlot <= 0.95 || (distMine <= mine.radius + u.radius + 1.15 && distSlot <= 1.65)) {
+        u.rotation = Math.atan2(mine.x - u.x, mine.z - u.z);
+        u.gatherTimer += dt;
+        u.swingTimer = 0.2;
+        if (u.mesh?.visible && Math.random() < dt * 3.8) {
+          this.physics.emitSparks(mine.x + (Math.random() - 0.5) * 1.4, mine.y + 1.9, mine.z + (Math.random() - 0.5) * 1.2, 3, {
+            color: 0xffe066,
+            colorEnd: 0xffffff,
+            speed: 3.4,
+            upBias: 3.0,
+            bounce: 0.4,
+            life: 0.42,
+            scale: 0.65,
+          });
+        }
+        if (u.gatherTimer >= 1.55) {
+          u.gatherTimer = 0;
+          const take = Math.min(u.type.carryGold || 10, mine.gold);
+          mine.gold -= take;
+          u.carryType = 'gold';
+          u.carryAmount = take;
+          u.path = null;
+        }
+        return false;
+      }
+      return this.moveToward(u, slot.x, slot.z, dt, 0.65);
+    }
+  }
+
+  updateGatherLumber(u, ord, dt) {
+    let tree = ord.target;
+    if (!tree || !tree.alive) {
+      tree = this.findNearestTree(u.x, u.z);
+      if (!tree) {
+        u.order = null;
+        return false;
+      }
+      ord.target = tree;
+      u.path = null;
+    }
+    if (u.carryType === 'lumber' && u.carryAmount > 0) {
+      const drop = this.findNearestDropOff(u.faction, 'lumber', u.x, u.z);
+      if (!drop) {
+        u.order = null;
+        return false;
+      }
+      const dist = Math.hypot(drop.x - u.x, drop.z - u.z);
+      if (dist <= drop.radius + u.radius + 1.65) {
+        this.resources[u.faction].lumber += u.carryAmount;
+        if (u.faction === 'PLAYER') {
+          this.spawnFloatingText(u.x, u.y + 2.4, u.z, `+${u.carryAmount} Papers`, '#e8e2cc');
+        }
+        u.carryAmount = 0;
+        u.carryType = null;
+        u.path = null;
+        return false;
+      }
+      return this.moveToward(u, drop.x, drop.z, dt, drop.radius + u.radius + 0.85, drop.id);
+    } else {
+      const dist = Math.hypot(tree.x - u.x, tree.z - u.z);
+      if (dist <= 2.65) {
+        u.rotation = Math.atan2(tree.x - u.x, tree.z - u.z);
+        u.gatherTimer += dt;
+        u.swingTimer = 0.25;
+        // Fluttering loose newspaper pages peeling off as the worker bundles them up!
+        if (u.mesh?.visible && Math.random() < dt * 2.4) {
+          this.physics.spawnDebris(tree.x + (Math.random() - 0.5) * 0.7, tree.y + 1.1, tree.z + (Math.random() - 0.5) * 0.7, 0xefe9d8, {
+            shape: 'paper',
+            scale: 0.85,
+            speed: 2.6,
+            vy: 3.4,
+            restitution: 0.15,
+            life: 1.3,
+          });
+        }
+        if (u.gatherTimer >= 2.1) {
+          u.gatherTimer = 0;
+          const take = Math.min(u.type.carryLumber || 10, tree.lumber);
+          tree.lumber -= take;
+          u.carryType = 'lumber';
+          u.carryAmount = take;
+          u.path = null;
+          const frac = Math.max(0.25, tree.lumber / tree.maxLumber);
+          tree.mesh.scale.setScalar(tree.baseScale * frac);
+          if (tree.lumber <= 0) {
+            tree.alive = false;
+            this.terrain.group.remove(tree.mesh);
+          }
+        }
+        return false;
+      }
+      // If worker got blocked trying to reach a boxed-in stack, automatically pick a closer reachable stack!
+      if ((u.stuckTimer || 0) > 1.2) {
+        u.stuckTimer = 0;
+        const alt = this.findNearestTreeExcluding(u.x, u.z, tree.id);
+        if (alt) {
+          ord.target = alt;
+          u.path = null;
+        }
+      }
+      return this.moveToward(u, tree.x, tree.z, dt, 1.9);
+    }
+  }
+
+  findNearestTreeExcluding(x, z, excludeId) {
+    let best = null;
+    let bestD = Infinity;
+    for (const t of this.terrain.trees) {
+      if (!t.alive || t.id === excludeId) continue;
+      const d = Math.hypot(t.x - x, t.z - z);
+      if (d < bestD) {
+        bestD = d;
+        best = t;
+      }
+    }
+    return best;
+  }
+
+  // === REAL-TIME 80x80 A* NAVIGATION GRID FOR SMART WORKER & SQUAD PATHFINDING ===
+  worldToNav(x, z) {
+    const N = this.navSize;
+    const gx = Math.floor(((x + MAP_SIZE * 0.5) / MAP_SIZE) * N);
+    const gz = Math.floor(((z + MAP_SIZE * 0.5) / MAP_SIZE) * N);
+    return [Math.max(0, Math.min(N - 1, gx)), Math.max(0, Math.min(N - 1, gz))];
+  }
+
+  navToWorld(gx, gz) {
+    const cell = MAP_SIZE / this.navSize;
+    return {
+      x: -MAP_SIZE * 0.5 + (gx + 0.5) * cell,
+      z: -MAP_SIZE * 0.5 + (gz + 0.5) * cell,
+    };
+  }
+
+  rebuildNavGrid() {
+    const N = this.navSize;
+    const grid = this.navGrid;
+    grid.fill(0);
+    const cell = MAP_SIZE / N;
+    const half = MAP_SIZE * 0.5;
+    const waterY = this.mapConfig.waterLevel + 0.05;
+
+    for (let gz = 0; gz < N; gz++) {
+      const wz = -half + (gz + 0.5) * cell;
+      for (let gx = 0; gx < N; gx++) {
+        const wx = -half + (gx + 0.5) * cell;
+        if (this.terrain.getHeight(wx, wz) <= waterY) {
+          grid[gz * N + gx] = 1;
+        }
+      }
+    }
+    for (const b of this.buildings) {
+      if (!b.alive) continue;
+      if (b.isGate && !b.gateLocked) continue; // Unlocked gates allow friendly pathing right through!
+      const rad = b.radius + 0.72;
+      const rCells = Math.ceil(rad / cell);
+      const [cx, cz] = this.worldToNav(b.x, b.z);
+      for (let dz = -rCells; dz <= rCells; dz++) {
+        const gz = cz + dz;
+        if (gz < 0 || gz >= N) continue;
+        for (let dx = -rCells; dx <= rCells; dx++) {
+          const gx = cx + dx;
+          if (gx < 0 || gx >= N) continue;
+          const wp = this.navToWorld(gx, gz);
+          if (Math.hypot(wp.x - b.x, wp.z - b.z) <= rad) {
+            grid[gz * N + gx] = 1;
+          }
+        }
+      }
+    }
+    for (const obs of this.terrain.obstacles || []) {
+      const rad = obs.radius + 0.72;
+      const rCells = Math.ceil(rad / cell);
+      const [cx, cz] = this.worldToNav(obs.x, obs.z);
+      for (let dz = -rCells; dz <= rCells; dz++) {
+        const gz = cz + dz;
+        if (gz < 0 || gz >= N) continue;
+        for (let dx = -rCells; dx <= rCells; dx++) {
+          const gx = cx + dx;
+          if (gx < 0 || gx >= N) continue;
+          const wp = this.navToWorld(gx, gz);
+          if (Math.hypot(wp.x - obs.x, wp.z - obs.z) <= rad) {
+            grid[gz * N + gx] = 1;
+          }
+        }
+      }
+    }
+    this.navVersion++;
+  }
+
+  hasClearPath(x1, z1, x2, z2, ignoreBldgId = null) {
+    const dx = x2 - x1;
+    const dz = z2 - z1;
+    const len = Math.hypot(dx, dz);
+    if (len < 1.2) return true;
+    const invLen2 = 1 / (len * len);
+    for (const b of this.buildings) {
+      if (!b.alive || b.id === ignoreBldgId) continue;
+      if (b.isGate && !b.gateLocked) continue;
+      const t = Math.max(0, Math.min(1, ((b.x - x1) * dx + (b.z - z1) * dz) * invLen2));
+      const px = x1 + dx * t;
+      const pz = z1 + dz * t;
+      if (Math.hypot(b.x - px, b.z - pz) < b.radius + 0.75) {
+        return false;
+      }
+    }
+    for (const obs of this.terrain.obstacles || []) {
+      const t = Math.max(0, Math.min(1, ((obs.x - x1) * dx + (obs.z - z1) * dz) * invLen2));
+      const px = x1 + dx * t;
+      const pz = z1 + dz * t;
+      if (Math.hypot(obs.x - px, obs.z - pz) < obs.radius + 0.75) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  findPath(sx, sz, gx, gz, ignoreBldgId = null) {
+    if (this.hasClearPath(sx, sz, gx, gz, ignoreBldgId)) {
+      return [{ x: gx, z: gz }];
+    }
+    const N = this.navSize;
+    const grid = this.navGrid;
+    let [sxC, szC] = this.worldToNav(sx, sz);
+    let [gxC, gzC] = this.worldToNav(gx, gz);
+
+    const ignoreBldg = ignoreBldgId ? this.buildings.find((b) => b.alive && b.id === ignoreBldgId) : null;
+    const isBlocked = (cx, cz) => {
+      if (cx < 0 || cz < 0 || cx >= N || cz >= N) return true;
+      if (grid[cz * N + cx] === 0) return false;
+      if (ignoreBldg) {
+        const wp = this.navToWorld(cx, cz);
+        if (Math.hypot(wp.x - ignoreBldg.x, wp.z - ignoreBldg.z) <= ignoreBldg.radius + 1.2) return false;
+      }
+      return true;
+    };
+
+    // Snap blocked start/goal to nearest open neighbor ring so units inside a doorway or aiming at a building always route cleanly!
+    const snapOpen = (cx, cz) => {
+      if (!isBlocked(cx, cz)) return [cx, cz];
+      for (let r = 1; r <= 5; r++) {
+        for (let dz = -r; dz <= r; dz++) {
+          for (let dx = -r; dx <= r; dx++) {
+            if (Math.abs(dx) !== r && Math.abs(dz) !== r) continue;
+            if (!isBlocked(cx + dx, cz + dz)) return [cx + dx, cz + dz];
+          }
+        }
+      }
+      return [cx, cz];
+    };
+    [sxC, szC] = snapOpen(sxC, szC);
+    [gxC, gzC] = snapOpen(gxC, gzC);
+
+    const startIdx = szC * N + sxC;
+    const goalIdx = gzC * N + gxC;
+    if (startIdx === goalIdx) return [{ x: gx, z: gz }];
+
+    const gScore = new Float32Array(N * N).fill(1e9);
+    const parent = new Int32Array(N * N).fill(-1);
+    const closed = new Uint8Array(N * N);
+    const open = [startIdx];
+    const fScore = new Float32Array(N * N).fill(1e9);
+    gScore[startIdx] = 0;
+    fScore[startIdx] = Math.hypot(gxC - sxC, gzC - szC);
+
+    const dirs = [
+      [1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1],
+      [1, 1, 1.414], [-1, 1, 1.414], [1, -1, 1.414], [-1, -1, 1.414],
+    ];
+
+    let expanded = 0;
+    let bestIdx = startIdx;
+    let bestH = fScore[startIdx];
+
+    while (open.length > 0 && expanded < 520) {
+      // Pop lowest fScore
+      let lowI = 0;
+      for (let i = 1; i < open.length; i++) {
+        if (fScore[open[i]] < fScore[open[lowI]]) lowI = i;
+      }
+      const cur = open[lowI];
+      open[lowI] = open[open.length - 1];
+      open.pop();
+
+      if (cur === goalIdx) {
+        bestIdx = cur;
+        break;
+      }
+      if (closed[cur]) continue;
+      closed[cur] = 1;
+      expanded++;
+
+      const cx = cur % N;
+      const cz = (cur / N) | 0;
+      const hCur = Math.hypot(gxC - cx, gzC - cz);
+      if (hCur < bestH) {
+        bestH = hCur;
+        bestIdx = cur;
+      }
+
+      for (let d = 0; d < 8; d++) {
+        const nx = cx + dirs[d][0];
+        const nz = cz + dirs[d][1];
+        if (isBlocked(nx, nz)) continue;
+        // Prevent diagonal corner clipping through solid building corners
+        if (d >= 4 && (isBlocked(cx + dirs[d][0], cz) || isBlocked(cx, cz + dirs[d][1]))) continue;
+        const nIdx = nz * N + nx;
+        if (closed[nIdx]) continue;
+        const ng = gScore[cur] + dirs[d][2];
+        if (ng < gScore[nIdx]) {
+          gScore[nIdx] = ng;
+          parent[nIdx] = cur;
+          fScore[nIdx] = ng + Math.hypot(gxC - nx, gzC - nz);
+          open.push(nIdx);
+        }
+      }
+    }
+
+    // Reconstruct path & smooth waypoints!
+    const raw = [];
+    let cur = bestIdx;
+    while (cur !== -1 && cur !== startIdx) {
+      raw.push(this.navToWorld(cur % N, (cur / N) | 0));
+      cur = parent[cur];
+    }
+    raw.reverse();
+    raw.push({ x: gx, z: gz });
+
+    // Prune redundant collinear/LOS waypoints so units walk smooth diagonals around buildings!
+    const smooth = [];
+    let anchorX = sx;
+    let anchorZ = sz;
+    let i = 0;
+    while (i < raw.length) {
+      let furthest = i;
+      for (let j = raw.length - 1; j > i; j--) {
+        if (this.hasClearPath(anchorX, anchorZ, raw[j].x, raw[j].z, ignoreBldgId)) {
+          furthest = j;
+          break;
+        }
+      }
+      smooth.push(raw[furthest]);
+      anchorX = raw[furthest].x;
+      anchorZ = raw[furthest].z;
+      i = furthest + 1;
+    }
+    return smooth;
+  }
+
+  moveToward(u, tx, tz, dt, stopDist = 0.7, targetBldgId = null) {
+    const finalDist = Math.hypot(tx - u.x, tz - u.z);
+    if (finalDist <= stopDist) {
+      u.path = null;
+      u.stuckTimer = 0;
+      return false;
+    }
+
+    // Track stuck detection so workers never stall on a corner!
+    u.stuckCheckClock = (u.stuckCheckClock || 0) + dt;
+    if (u.stuckCheckClock >= 0.45) {
+      const moved = Math.hypot(u.x - (u.lastCheckX ?? u.x), u.z - (u.lastCheckZ ?? u.z));
+      u.lastCheckX = u.x;
+      u.lastCheckZ = u.z;
+      u.stuckCheckClock = 0;
+      if (moved < 0.35) {
+        u.stuckTimer = (u.stuckTimer || 0) + 0.45;
+      } else {
+        u.stuckTimer = 0;
+      }
+    }
+
+    // Recompute A* path cleanly whenever target changes, buildings change, or unit gets blocked
+    const key = `${Math.round(tx)},${Math.round(tz)},${targetBldgId || ''}`;
+    const needsPath =
+      !u.path ||
+      u.path.length === 0 ||
+      u.pathKey !== key ||
+      u.pathNavVer !== this.navVersion ||
+      (u.stuckTimer || 0) >= 0.85;
+
+    if (needsPath) {
+      u.path = this.findPath(u.x, u.z, tx, tz, targetBldgId);
+      u.pathKey = key;
+      u.pathNavVer = this.navVersion;
+      if ((u.stuckTimer || 0) >= 0.85) u.stuckTimer = 0.2;
+    }
+
+    // Advance along smoothed waypoints
+    while (u.path.length > 1 && Math.hypot(u.path[0].x - u.x, u.path[0].z - u.z) < 1.35) {
+      u.path.shift();
+    }
+    const wp = u.path[0] || { x: tx, z: tz };
+    const dx = wp.x - u.x;
+    const dz = wp.z - u.z;
+    const dist = Math.hypot(dx, dz);
+    if (dist <= 0.05) return true;
+
+    const speed = u.type.moveSpeed * (u.hasteTimer > 0 ? 1.35 : 1.0);
+    const step = Math.min(dist, speed * dt);
+    const nx = u.x + (dx / dist) * step;
+    const nz = u.z + (dz / dist) * step;
+    u.rotation = Math.atan2(dx, dz);
+
+    const limit = MAP_SIZE * 0.48;
+    const cx = Math.max(-limit, Math.min(limit, nx));
+    const cz = Math.max(-limit, Math.min(limit, nz));
+    if (this.terrain.getHeight(cx, cz) > this.mapConfig.waterLevel + 0.05) {
+      u.x = cx;
+      u.z = cz;
+    } else {
+      u.x += (-dz / dist) * step * 0.65;
+      u.z += (dx / dist) * step * 0.65;
+    }
+    return true;
+  }
+
+  applyCollisions(u, dt) {
+    // Keep personal spacing between ALL units (gentle push while workers walk past each other,
+    // firm non-overlapping spacing when standing/gathering around dumpsters & drop-offs!)
+    const uWalkingGather =
+      u.type.isWorker &&
+      u.order &&
+      (u.order.type === 'gatherGold' || u.order.type === 'gatherLumber') &&
+      u.gatherTimer === 0;
+
+    for (const o of this.units) {
+      if (o === u || !o.alive) continue;
+      const dx = u.x - o.x;
+      const dz = u.z - o.z;
+      const d = Math.hypot(dx, dz);
+      const extraPad = u.type.isWorker && o.type.isWorker && !uWalkingGather ? 0.42 : 0.08;
+      const minD = u.radius + o.radius + extraPad;
+      if (d > 0.001 && d < minD) {
+        const strength = uWalkingGather && o.type.isWorker ? 2.6 : 6.2;
+        const push = (minD - d) * strength * dt;
+        u.x += (dx / d) * push;
+        u.z += (dz / d) * push;
+      }
+    }
+
+    // Solid building & Fence collision with committed smooth corner sliding (friendly units pass right through unlocked Gates!)
+    for (const b of this.buildings) {
+      if (!b.alive) continue;
+      if (b.isGate && !b.gateLocked && u.faction === b.faction) continue;
+      const dx = u.x - b.x;
+      const dz = u.z - b.z;
+      const d = Math.hypot(dx, dz);
+      const minD = u.radius + b.radius;
+      if (d > 0.001 && d < minD) {
+        const nx = dx / d;
+        const nz = dz / d;
+        const push = minD - d;
+        u.x += nx * push;
+        u.z += nz * push;
+
+        const wp = u.path && u.path.length > 0 ? u.path[0] : null;
+        if (wp || (u.order && (u.order.x !== undefined || u.order.target))) {
+          const gx = wp ? wp.x : u.order.target ? u.order.target.x : u.order.x;
+          const gz = wp ? wp.z : u.order.target ? u.order.target.z : u.order.z;
+          const tx = -nz;
+          const tz = nx;
+          const dot = (gx - u.x) * tx + (gz - u.z) * tz;
+          if (Math.abs(dot) > 0.15) {
+            u.avoidDir = dot >= 0 ? 1 : -1;
+          } else if (!u.avoidDir) {
+            u.avoidDir = 1;
+          }
+          const slide = u.type.moveSpeed * 0.9 * dt;
+          u.x += tx * u.avoidDir * slide;
+          u.z += tz * u.avoidDir * slide;
+        }
+      }
+    }
+    // Solid city landmark building collision
+    for (const obs of this.terrain.obstacles || []) {
+      const dx = u.x - obs.x;
+      const dz = u.z - obs.z;
+      const d = Math.hypot(dx, dz);
+      const minD = u.radius + obs.radius;
+      if (d > 0.001 && d < minD) {
+        const nx = dx / d;
+        const nz = dz / d;
+        const push = minD - d;
+        u.x += nx * push;
+        u.z += nz * push;
+      }
+    }
+  }
+
+  updateProjectiles(dt) {
+    for (let i = this.projectiles.length - 1; i >= 0; i--) {
+      const p = this.projectiles[i];
+      if (!p.target || !p.target.alive) {
+        this.group.remove(p.mesh);
+        this.projectiles.splice(i, 1);
+        continue;
+      }
+      const totalDist = Math.max(1, Math.hypot(p.target.x - p.startX, p.target.z - p.startZ));
+      p.progress += (p.speed * dt) / totalDist;
+      const t = Math.min(1, p.progress);
+
+      p.x = THREE.MathUtils.lerp(p.startX, p.target.x, t);
+      p.z = THREE.MathUtils.lerp(p.startZ, p.target.z, t);
+      const endY = p.target.y + 1.2;
+      p.y = THREE.MathUtils.lerp(p.startY, endY, t) + Math.sin(t * Math.PI) * p.arc;
+      p.mesh.position.set(p.x, p.y, p.z);
+
+      // Tumble projectiles + emit live physics particle trails in mid-air!
+      if (p.type === 'trash') {
+        p.mesh.rotation.x += dt * 11;
+        p.mesh.rotation.z += dt * 9;
+        if (Math.random() < dt * 26) {
+          this.physics.emitSmoke(p.x, p.y, p.z, 1, { color: 0x84cc16, colorEnd: 0x365314, speed: 1.4, life: 0.45, scale: 0.65 });
+        }
+      } else if (p.type === 'fireball' || p.type === 'bottle') {
+        // Tumbling 40oz glass bottle spinning end-over-end!
+        p.mesh.rotation.x += dt * 15;
+        p.mesh.rotation.z += dt * 9;
+      } else if (p.type === 'starbolt') {
+        p.mesh.rotation.y += dt * 12;
+        p.mesh.rotation.x += dt * 9;
+        if (Math.random() < dt * 42) {
+          this.physics.emitSparks(p.x, p.y, p.z, 2, { color: 0xa5f3fc, colorEnd: 0x0284c7, speed: 2.8, gravity: -4, life: 0.36, scale: 0.8 });
+        }
+      } else {
+        p.mesh.rotation.y += dt * 10;
+      }
+
+      if (t >= 1) {
+        if (p.type === 'trash') {
+          sound.trashSplat();
+          this.spawnRingVFX(p.target.x, p.target.z, 1.8, 0x84cc16, 0.45);
+          this.physics.emitSmoke(p.target.x, p.target.y + 1.0, p.target.z, 14, { color: 0x84cc16, colorEnd: 0x262922, speed: 5.5, life: 0.9, scale: 1.05 });
+          this.physics.emitSparks(p.target.x, p.target.y + 1.0, p.target.z, 12, { color: 0xa3e635, colorEnd: 0x365314, speed: 7.5, bounce: 0.55 });
+          for (let d = 0; d < 3; d++) {
+            this.physics.spawnDebris(p.target.x, p.target.y + 1.2, p.target.z, d === 0 ? 0xef4444 : 0x22262a, { shape: d === 0 ? 'can' : 'chunk', speed: 6.5, life: 2.2 });
+          }
+          this.physics.applyRadialImpulse(p.target.x, p.target.y + 0.8, p.target.z, 4.5, 9, null);
+        } else if (p.type === 'fireball' || p.type === 'bottle') {
+          // CRISP SHATTERING GLASS BOTTLE IMPACT — glittering green/amber glass shards bouncing on the alley!
+          sound.glassShatter();
+          this.physics.emitSparks(p.target.x, p.target.y + 1.15, p.target.z, 22, {
+            color: 0xd9f99d,
+            colorEnd: 0x22c55e,
+            speed: 9.5,
+            bounce: 0.68,
+            life: 0.72,
+            scale: 0.8,
+          });
+          const shardColors = [0x22c55e, 0x86efac, 0xd97706, 0xf8fafc];
+          for (let s = 0; s < 6; s++) {
+            this.physics.spawnDebris(p.target.x, p.target.y + 1.2, p.target.z, shardColors[s % shardColors.length], {
+              shape: 'chunk',
+              scale: 0.34 + Math.random() * 0.24,
+              speed: 8.5,
+              roughness: 0.1,
+              metalness: 0.45,
+              restitution: 0.58,
+              life: 1.8,
+            });
+          }
+        } else if (p.type === 'starbolt') {
+          this.physics.spawnFlashLight(p.target.x, p.target.y + 1.8, p.target.z, 0x38bdf8, 18, 16, 0.45);
+          this.physics.emitSparks(p.target.x, p.target.y + 1.2, p.target.z, 34, { color: 0xe0f7ff, colorEnd: 0x0284c7, speed: 11.5, bounce: 0.65, scale: 1.15 });
+          this.physics.applyRadialImpulse(p.target.x, p.target.y + 0.8, p.target.z, 6, 13, this.units, p.source?.faction);
+        }
+        if (p.stunDuration > 0 && p.target.kind === 'unit') {
+          p.target.stunTimer = Math.max(p.target.stunTimer, p.stunDuration);
+          this.spawnRingVFX(p.target.x, p.target.z, 1.9, 0x38bdf8, 0.55);
+          this.spawnFloatingText(p.target.x, p.target.y + 2.8, p.target.z, '💫 STUNNED!', '#7ee3ff');
+        }
+        this.damageEntity(p.target, p.damage, p.source);
+        this.group.remove(p.mesh);
+        this.projectiles.splice(i, 1);
+      }
+    }
+  }
+
+  updateVFX(dt) {
+    for (let i = this.vfx.length - 1; i >= 0; i--) {
+      const v = this.vfx[i];
+      v.age += dt;
+      const t = v.age / v.duration;
+      if (t >= 1) {
+        this.group.remove(v.mesh);
+        if (!v.sharedGeo && v.mesh.geometry) v.mesh.geometry.dispose();
+        if (v.mesh.material) v.mesh.material.dispose();
+        this.vfx.splice(i, 1);
+        continue;
+      }
+      if (v.kind === 'ring') {
+        const s = 0.5 + t * v.maxRadius * 1.4;
+        v.mesh.scale.set(s, s, s);
+        v.mesh.material.opacity = (1 - t) * 0.9;
+      } else if (v.kind === 'pillar') {
+        v.mesh.scale.set(1 + t * 0.6, 1, 1 + t * 0.6);
+        v.mesh.material.opacity = (1 - t) * 0.7;
+      } else if (v.kind === 'chevron') {
+        // Plunge arrow smoothly down toward ground while spinning!
+        v.mesh.position.y = v.baseY + (1 - t) * 2.1 + 0.45;
+        v.mesh.rotation.y += dt * 7;
+        v.mesh.material.opacity = (1 - t) * 0.95;
+      } else if (v.kind === 'particle') {
+        v.vy -= 18 * dt;
+        v.mesh.position.x += v.vx * dt;
+        v.mesh.position.y += v.vy * dt;
+        v.mesh.position.z += v.vz * dt;
+        v.mesh.rotation.x += dt * 9;
+        v.mesh.rotation.y += dt * 7;
+        const sc = Math.max(0.1, 1 - t * 0.85);
+        v.mesh.scale.setScalar(sc);
+        v.mesh.material.opacity = (1 - t) * 0.95;
+      }
+    }
+
+    for (let i = this.floatingTexts.length - 1; i >= 0; i--) {
+      const ft = this.floatingTexts[i];
+      ft.age += dt;
+      ft.y += dt * 1.8;
+      if (ft.age >= ft.duration) {
+        ft.el.remove();
+        this.floatingTexts.splice(i, 1);
+      }
+    }
+  }
+
+  updateScreenOverlays(camera, altPressed) {
+    const container = document.getElementById('world-overlays');
+    if (!container) return;
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    const v = new THREE.Vector3();
+
+    // Floating combat/cash/XP texts
+    for (const ft of this.floatingTexts) {
+      v.set(ft.x, ft.y, ft.z).project(camera);
+      if (v.z > 1) {
+        ft.el.style.display = 'none';
+      } else {
+        ft.el.style.display = 'block';
+        ft.el.style.left = `${(v.x * 0.5 + 0.5) * w}px`;
+        ft.el.style.top = `${(-v.y * 0.5 + 0.5) * h}px`;
+        ft.el.style.opacity = `${Math.max(0, 1 - ft.age / ft.duration)}`;
+      }
+    }
+
+    // World-space Health & Mana bars (shown on selected, damaged, or holding Alt!)
+    const allEntities = [...this.units, ...this.buildings];
+    for (const e of allEntities) {
+      const shouldShow =
+        e.alive &&
+        e.mesh.visible &&
+        (altPressed || e.selected || e.hp < e.maxHp || e.type.isHero || (e.kind === 'building' && !e.constructed));
+
+      if (!shouldShow) {
+        if (e.hpEl) e.hpEl.style.display = 'none';
+        continue;
+      }
+
+      if (!e.hpEl) {
+        const el = document.createElement('div');
+        el.className = 'hp-bar-world';
+        el.style.width = e.kind === 'building' ? '64px' : e.type.isHero ? '48px' : '36px';
+        el.innerHTML = `<div class="hp-bar-track"><div class="hp-bar-fill"></div></div>${
+          e.type.isHero ? '<div class="mp-bar-track"><div class="mp-bar-fill"></div></div>' : ''
+        }`;
+        container.appendChild(el);
+        e.hpEl = el;
+      }
+
+      const heightOffset = e.kind === 'building' ? 5.2 : e.type.isHero ? 3.2 : 2.3;
+      v.set(e.x, e.y + heightOffset, e.z).project(camera);
+      if (v.z > 1 || v.y < -1 || v.y > 1 || v.x < -1 || v.x > 1) {
+        e.hpEl.style.display = 'none';
+        continue;
+      }
+
+      e.hpEl.style.display = 'flex';
+      e.hpEl.style.left = `${(v.x * 0.5 + 0.5) * w}px`;
+      e.hpEl.style.top = `${(-v.y * 0.5 + 0.5) * h}px`;
+
+      const pct = Math.max(0, Math.min(100, (e.hp / e.maxHp) * 100));
+      const fill = e.hpEl.querySelector('.hp-bar-fill');
+      fill.style.width = `${pct}%`;
+      fill.style.background =
+        e.faction === 'PLAYER'
+          ? pct > 50 ? '#42eb66' : pct > 25 ? '#ffd44d' : '#ff4d4d'
+          : e.faction === 'ENEMY'
+          ? '#ff4545'
+          : '#ffcf40';
+
+      if (e.type.isHero) {
+        const mpFill = e.hpEl.querySelector('.mp-bar-fill');
+        if (mpFill) mpFill.style.width = `${Math.max(0, (e.mana / e.maxMana) * 100)}%`;
+      }
+    }
+  }
+}

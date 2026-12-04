@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BumCraft — Real-Time Strategy</title>
+  <link rel="stylesheet" href="./styles.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.164.1/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.164.1/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <!-- Main 3D Viewport -->
+  <div id="game-container">
+    <canvas id="game-canvas"></canvas>
+    <div id="marquee-box"></div>
+    <div id="world-overlays"></div>
+  </div>
+
+  <!-- Top Classic RTS Resource & Clock Bar -->
+  <header id="top-bar">
+    <div class="top-left">
+      <div class="brand-badge">⚔️ BUMCRAFT</div>
+      <button id="btn-maps" class="top-btn" title="Choose Alley Map">🗺️ <span id="current-map-label">Skid Row, CA</span></button>
+      <button id="btn-hotkeys" class="top-btn" title="Show Classic Hotkeys (F10)">Hotkeys</button>
+      <button id="btn-mute" class="top-btn" title="Toggle Sound">🔊 SFX</button>
+      <button id="btn-voice" class="top-btn active" title="Toggle Spoken Unit & Hero Voices">🗣️ Voices</button>
+      <button id="btn-chat" class="top-btn" title="Open In-Game Chat (Enter)">💬 Chat</button>
+      <button id="btn-edgepan" class="top-btn active" title="Toggle Edge Pan">Edge Pan</button>
+      <button id="btn-gfx" class="top-btn active" title="Toggle Ultra Bloom & Lighting Post-Processing">✨ Ultra GFX</button>
+    </div>
+
+    <div class="top-center">
+      <div id="day-night-dial" title="Day / Night Cycle">
+        <span id="dial-icon">☀️</span>
+        <span id="dial-time">Day 1</span>
+      </div>
+    </div>
+
+    <div class="top-right resources">
+      <div class="res-item" title="Cans — Collected from Overflowing Alley Dumpsters">
+        <span class="res-icon gold">🥫</span>
+        <span id="res-gold">500</span>
+      </div>
+      <div class="res-item" title="Newspapers — Gathered from Bundled Newspaper Stacks & Street Newsboxes">
+        <span class="res-icon lumber">📰</span>
+        <span id="res-lumber">180</span>
+      </div>
+      <div class="res-item" title="Crew Supply Used / Cap (Build Crash Pads for +6)">
+        <span class="res-icon food">🍕</span>
+        <span id="res-food">10 / 18</span>
+      </div>
+      <div id="upkeep-badge" class="upkeep-none" title="Upkeep affects Cash per trip (0-50: 100%, 51-80: 70%, 81+: 40%)">
+        No Upkeep
+      </div>
+    </div>
+  </header>
+
+  <!-- Hero Quick-Select (F1-F3) & Idle Worker (F8) Left Rail -->
+  <aside id="left-rail">
+    <div id="hero-rail-list"></div>
+
+    <button id="idle-worker-btn" class="rail-btn hidden" title="Select Idle Hustler (F8)">
+      <div class="rail-portrait">🎒</div>
+      <span id="idle-worker-count" class="rail-badge">0</span>
+      <span class="rail-hotkey">F8</span>
+    </button>
+  </aside>
+
+  <!-- Floating Alert / Status Feed -->
+  <div id="alert-feed"></div>
+
+  <!-- Classic Warcraft III In-Game Chat (Press Enter to type!) -->
+  <div id="chat-log"></div>
+  <div id="chat-input-wrap" class="hidden">
+    <span class="chat-prompt">ALL:</span>
+    <input id="chat-input" type="text" maxlength="160" placeholder="Type message and press Enter (Esc to cancel)..." autocomplete="off" />
+  </div>
+
+  <!-- Control Groups Strip -->
+  <div id="control-groups-bar"></div>
+
+  <!-- Classic Bottom Fantasy HUD -->
+  <footer id="bottom-hud">
+    <!-- Minimap Panel -->
+    <section class="hud-panel minimap-panel">
+      <div class="panel-frame minimap-frame">
+        <canvas id="minimap-canvas" width="210" height="210"></canvas>
+      </div>
+    </section>
+
+    <!-- Center Selection, Portrait, Stats & Hero Inventory -->
+    <section class="hud-panel info-panel">
+      <div class="portrait-box">
+        <div id="unit-portrait-icon" class="portrait-art">🏰</div>
+        <div id="unit-hp-text" class="portrait-stat hp">—</div>
+        <div id="unit-mp-text" class="portrait-stat mp"></div>
+      </div>
+
+      <div class="selection-center">
+        <div id="single-unit-view">
+          <div class="unit-header">
+            <span id="unit-name">The Crew</span>
+            <span id="unit-title" class="unit-subtitle">Select units or buildings</span>
+          </div>
+          <div id="hero-xp-wrap" class="xp-bar-wrap hidden">
+            <div class="xp-bar-bg"><div id="hero-xp-fill"></div></div>
+            <span id="hero-xp-label">Level 1 — 0 / 200 XP</span>
+          </div>
+          <div id="unit-stats-grid" class="stats-grid"></div>
+          <div id="training-queue-wrap" class="queue-wrap hidden">
+            <div class="queue-progress-bg"><div id="queue-progress-fill"></div></div>
+            <div id="queue-slots" class="queue-slots"></div>
+          </div>
+        </div>
+
+        <div id="multi-unit-view" class="multi-grid hidden"></div>
+      </div>
+
+      <!-- 6-Slot Hero Inventory (Classic Numpad 7,8,4,5,1,2) -->
+      <div id="inventory-panel" class="inventory-box">
+        <div class="inv-title">Relics</div>
+        <div id="inventory-grid" class="inv-grid"></div>
+      </div>
+    </section>
+
+    <!-- Classic 3x4 Command Card -->
+    <section class="hud-panel command-panel">
+      <div id="command-card" class="command-grid"></div>
+    </section>
+  </footer>
+
+  <!-- Dynamic Command Tooltip -->
+  <div id="hud-tooltip" class="hidden"></div>
+
+  <!-- Hotkeys Reference Modal -->
+  <div id="hotkeys-modal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2>⚔️ BumCraft — Classic Warcraft III Controls</h2>
+        <button id="close-hotkeys" class="modal-close">✕</button>
+      </div>
+      <div class="hotkeys-columns">
+        <div>
+          <h3>Mouse & Camera</h3>
+          <ul>
+            <li><b>Left-Click / Drag Box</b>: Select (up to 12 units)</li>
+            <li><b>Double-Click Unit</b>: Select all visible of type</li>
+            <li><b>Right-Click</b>: Smart Move / Attack / Gather / Build</li>
+            <li><b>Shift + Command</b>: Queue orders</li>
+            <li><b>Edge Pan / Arrow Keys / Middle Drag</b>: Move camera</li>
+            <li><b>Mouse Wheel</b>: Zoom in / out</li>
+            <li><b>Minimap L-Click / R-Click</b>: Jump camera / Issue order</li>
+          </ul>
+          <h3>Groups & Navigation</h3>
+          <ul>
+            <li><b>Ctrl + 1..9</b>: Assign control group</li>
+            <li><b>1..9</b> (double-tap): Select group (center camera)</li>
+            <li><b>F1</b>: Select Hero (double-tap centers)</li>
+            <li><b>F8</b>: Cycle idle Can Collectors</li>
+            <li><b>Tab</b>: Cycle unit subgroup</li>
+            <li><b>Backspace</b>: Cycle 7-Eleven HQs</li>
+            <li><b>Space</b>: Jump to last alert</li>
+            <li><b>Alt (hold)</b>: Show all health bars</li>
+          </ul>
+        </div>
+        <div>
+          <h3>Unit & Hero Orders</h3>
+          <ul>
+            <li><b>A</b>: Attack-Move &nbsp;|&nbsp; <b>M</b>: Move</li>
+            <li><b>S</b>: Stop &nbsp;|&nbsp; <b>H</b>: Hold Position &nbsp;|&nbsp; <b>P</b>: Patrol</li>
+            <li><b>G</b>: Gather &nbsp;|&nbsp; <b>R</b>: Repair</li>
+            <li><b>B</b>: Build Menu (<b>H</b> 7-Eleven, <b>F</b> KFC / Taco Bell Farm, <b>B</b> Homeless Shelter, <b>L</b> Pawn Shop, <b>A</b> Roommate House, <b>W</b> Fence, <b>T</b> Flaming Trash Can)</li>
+            <li><b>O</b>: Hero Skill Menu (spend level-up points)</li>
+            <li><b>H/Q</b>: Baja Blast Heal &nbsp;|&nbsp; <b>T/W</b>: Diablo Sauce Toss</li>
+            <li><b>U/R</b>: Crunchwrap Nova (Ultimate Lv 6)</li>
+            <li><b>Numpad 7,8,4,5,1,2</b>: Use Inventory Gear</li>
+          </ul>
+          <h3>Recruiting &amp; Heroes</h3>
+          <ul>
+            <li><b>7-Eleven</b>: <b>P</b> Can Collector</li>
+            <li><b>Homeless Shelter</b>: <b>F</b> Hans Moleman, <b>R</b> The Warthog, <b>E</b> Social Worker (Healer)</li>
+            <li><b>Roommate House</b>: Pick ANY 1 of the 5 Roommates — Jason (<b>J</b>), Andrew (<b>A</b>), Matt (<b>M</b>), Dan (<b>D</b>), or Tyler (<b>T</b>)!</li>
+            <li><b>Pawn Shop</b>: <b>U</b> Heavy Street Gear Upgrade &amp; Scrap Drop-Off</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Alley Map & Online Room Selector Modal -->
+  <div id="map-modal" class="modal">
+    <div class="modal-card map-modal-card">
+      <div class="modal-header">
+        <h2>🔥 BUMCRAFT — Choose Your Alley Battleground</h2>
+        <button id="close-map-modal" class="modal-close hidden">✕</button>
+      </div>
+      <div class="setup-section-title">1. Select Dirty Alley Battleground (Pick your Roommate Hero in-game at the Roommate House!)</div>
+      <div id="map-picker-grid" class="map-picker-grid"></div>
+      <div class="setup-section-title">2. Online 2-Player PvP</div>
+      <div id="multiplayer-box" class="mp-box">
+        <div id="mp-status" class="mp-status">Mode: Solo Skirmish vs Eastside Syndicate AI</div>
+        <div class="mp-actions">
+          <button id="btn-host-mp" class="top-btn">🌐 Host Online Room</button>
+          <button id="btn-copy-invite" class="top-btn hidden">📋 Copy Invite Link</button>
+        </div>
+      </div>
+      <div class="modal-footer-actions">
+        <button id="btn-start-match" class="primary-btn">⚔️ LAUNCH SKIRMISH</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Victory / Defeat Overlay -->
+  <div id="gameover-modal" class="modal hidden">
+    <div class="modal-card gameover-card">
+      <h1 id="gameover-title">VICTORY</h1>
+      <p id="gameover-desc">The Eastside Syndicate has been shattered!</p>
+      <div id="gameover-stats" class="gameover-stats"></div>
+      <button id="btn-restart" class="primary-btn">Play Again</button>
+    </div>
+  </div>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
