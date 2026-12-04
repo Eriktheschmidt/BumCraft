@@ -2258,32 +2258,104 @@ export class GameWorld {
         }
       } else if (moving) {
         if (u.typeId === 'tyler_pitterle') {
-          // TYLER PITTERLE'S SKETCHY SKATEBOARD CARVE + MONGO PUSH: leaning side-to-side carving, spinning skate wheels & paranoid head-checks!
-          u.animTime += dt * 11.5;
-          const carve = Math.sin(u.animTime * 0.75);
-          const pushKick = Math.max(0, Math.sin(u.animTime));
-          ud.body.position.y = 0.04 + pushKick * 0.14;
-          ud.body.rotation.z = carve * 0.24; // sketchy carving lean!
-          ud.body.rotation.x = 0.2 + pushKick * 0.08;
-          ud.body.rotation.y = carve * 0.22;
+          // TYLER PITTERLE'S SILKY-SMOOTH SKATEBOARDING MOTION:
+          // Smooth Push Strokes -> Fluid S-Curve Carve Glide -> Clean Pop Ollie / Kickflip -> Soft Landing!
+          u.animTime += dt;
+          const cycle = u.animTime % 4.6;
+          const board = ud.boardGroup;
+
+          let targetY = 0;
+          let targetTiltZ = 0;
+          let targetLeanX = 0.14;
+          let targetStanceY = 0.42; // classic sideways skater stance
+          let lLegX = -0.12;
+          let rLegX = 0.12;
+          let boardY = 0.18;
+          let boardRotX = 0;
+          let boardRotZ = 0;
+
+          if (cycle < 1.55) {
+            // Phase 1: Two smooth, fluid skater foot-pushes on the concrete!
+            const p = (cycle / 1.55) * Math.PI * 2;
+            const push = Math.sin(p);
+            const drop = Math.max(0, push);
+            targetStanceY = THREE.MathUtils.lerp(0.42, 0.12, drop);
+            targetY = 0.02 - drop * 0.06;
+            targetLeanX = 0.22 + drop * 0.1;
+            targetTiltZ = -drop * 0.1;
+            lLegX = -0.18 - drop * 0.12;
+            rLegX = -0.35 + push * 0.85; // back foot smoothly reaches forward, pushes off asphalt, sweeps back!
+          } else if (cycle < 3.65) {
+            // Phase 2: Buttery-smooth S-curve carving glide with both feet planted on the deck!
+            const carveT = ((cycle - 1.55) / 2.1) * Math.PI * 2;
+            const carve = Math.sin(carveT);
+            targetY = 0.03 + Math.abs(carve) * 0.03;
+            targetTiltZ = carve * 0.22;
+            targetStanceY = 0.48 + carve * 0.18;
+            targetLeanX = 0.14;
+            lLegX = -0.18 + carve * 0.08;
+            rLegX = 0.18 - carve * 0.08;
+            boardRotZ = carve * 0.18;
+          } else {
+            // Phase 3: Clean Crouch -> Pop Ollie & Silky 360 Kickflip -> Soft Knee-Absorb Landing!
+            const f = (cycle - 3.65) / 0.95;
+            if (f < 0.2) {
+              // Smooth crouch prep
+              const c = Math.sin((f / 0.2) * Math.PI * 0.5);
+              targetY = -c * 0.14;
+              targetLeanX = 0.26;
+              lLegX = -0.32;
+              rLegX = 0.32;
+            } else if (f < 0.82) {
+              // Airborne Ollie + clean 360 Kickflip spin underfoot!
+              const air = (f - 0.2) / 0.62;
+              const arc = Math.sin(air * Math.PI);
+              targetY = arc * 0.68;
+              targetLeanX = 0.12 - Math.cos(air * Math.PI) * 0.14;
+              lLegX = -0.45 * arc;
+              rLegX = 0.35 * arc;
+              boardY = 0.18 + arc * 0.12;
+              boardRotX = -Math.sin(air * Math.PI) * 0.28 * Math.cos(air * Math.PI);
+              boardRotZ = air * Math.PI * 2; // full silky 360 kickflip!
+            } else {
+              // Soft landing knee absorb
+              const land = (f - 0.82) / 0.18;
+              targetY = -Math.sin(land * Math.PI) * 0.1;
+              targetLeanX = 0.2;
+            }
+          }
+
+          const sm = Math.min(1, dt * 12);
+          ud.body.position.y = THREE.MathUtils.lerp(ud.body.position.y, targetY, sm);
+          ud.body.rotation.z = THREE.MathUtils.lerp(ud.body.rotation.z, targetTiltZ, sm);
+          ud.body.rotation.x = THREE.MathUtils.lerp(ud.body.rotation.x, targetLeanX, sm);
+          ud.body.rotation.y = THREE.MathUtils.lerp(ud.body.rotation.y, targetStanceY, sm);
           if (ud.leftLeg && ud.rightLeg) {
-            ud.leftLeg.rotation.x = -0.15;
-            ud.rightLeg.rotation.x = pushKick * 0.78 - 0.15; // back foot kicking/pushing the skateboard!
+            ud.leftLeg.rotation.x = THREE.MathUtils.lerp(ud.leftLeg.rotation.x, lLegX, sm);
+            ud.rightLeg.rotation.x = THREE.MathUtils.lerp(ud.rightLeg.rotation.x, rLegX, sm);
           }
           if (ud.leftArm) {
-            ud.leftArm.rotation.x = -0.55 + carve * 0.45;
-            ud.leftArm.rotation.z = 0.38 + Math.abs(carve) * 0.25;
+            ud.leftArm.rotation.x = THREE.MathUtils.lerp(ud.leftArm.rotation.x, -0.35 + targetTiltZ * 1.4, sm);
+            ud.leftArm.rotation.z = THREE.MathUtils.lerp(ud.leftArm.rotation.z, 0.55 + Math.abs(targetTiltZ) * 0.6, sm);
           }
           if (ud.weaponPivot) {
-            ud.weaponPivot.rotation.x = isAttacking ? -Math.sin(u.swingTimer * 22) * 1.65 : -0.45 - carve * 0.4;
+            ud.weaponPivot.rotation.x = isAttacking
+              ? -Math.sin(u.swingTimer * 22) * 1.65
+              : THREE.MathUtils.lerp(ud.weaponPivot.rotation.x, -0.28 - targetTiltZ * 1.2, sm);
+            ud.weaponPivot.rotation.z = THREE.MathUtils.lerp(ud.weaponPivot.rotation.z, -0.45, sm);
           }
           if (ud.headPivot) {
-            ud.headPivot.rotation.y = Math.sin(u.animTime * 0.55) * 0.62;
+            // Keep eyes looking forward down the street even while body is in sideways skater stance!
+            ud.headPivot.rotation.y = THREE.MathUtils.lerp(ud.headPivot.rotation.y, -targetStanceY * 0.85, sm);
+          }
+          if (board) {
+            board.position.y = boardY;
+            board.rotation.x = boardRotX;
+            board.rotation.z = boardRotZ;
           }
           if (ud.wheels && ud.wheels.length) {
-            for (let wi = 0; wi < ud.wheels.length; wi++) ud.wheels[wi].rotation.x += dt * 22;
+            for (let wi = 0; wi < ud.wheels.length; wi++) ud.wheels[wi].rotation.x += dt * 24;
           }
-          if (ud.cape) ud.cape.rotation.x = 0.48 + Math.abs(carve) * 0.22;
         } else {
         // Lively Run / Sprint Cycle with opposite arm & leg stride, forward lean & occasional dusty boot puff!
         const sprintBoost = u.hasteTimer > 0 || u.typeId === 'cart_charger' ? 1.38 : 1.0;
@@ -2430,6 +2502,11 @@ export class GameWorld {
         }
         if (ud.cape) {
           ud.cape.rotation.x = THREE.MathUtils.lerp(ud.cape.rotation.x, 0.2 + breath * 0.06, 0.12);
+        }
+        if (ud.boardGroup) {
+          ud.boardGroup.position.y = THREE.MathUtils.lerp(ud.boardGroup.position.y, 0.18, 0.2);
+          ud.boardGroup.rotation.x = THREE.MathUtils.lerp(ud.boardGroup.rotation.x, 0, 0.2);
+          ud.boardGroup.rotation.z = THREE.MathUtils.lerp(ud.boardGroup.rotation.z, 0, 0.2);
         }
       }
       if (ud.glowDisc) {

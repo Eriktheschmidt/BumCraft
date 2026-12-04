@@ -667,6 +667,7 @@ export function createUnitMesh(unitType, factionOverride = null, localFaction = 
         wheels.push(w);
       });
       body.add(boardGroup);
+      root.userData.boardGroup = boardGroup;
       leftLeg.position.y += 0.22;
       rightLeg.position.y += 0.22;
       leftLeg.position.z = 0.28;
