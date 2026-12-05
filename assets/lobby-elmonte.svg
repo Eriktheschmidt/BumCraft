@@ -1,0 +1,368 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice">
+  <defs>
+    <!-- Warm San Gabriel Valley El Monte dusk sky -->
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#11101d"/>
+      <stop offset="32%" stop-color="#2c1931"/>
+      <stop offset="62%" stop-color="#7c2e2c"/>
+      <stop offset="86%" stop-color="#c9652b"/>
+      <stop offset="100%" stop-color="#e59a3e"/>
+    </linearGradient>
+
+    <linearGradient id="asphalt" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1e1c22"/>
+      <stop offset="55%" stop-color="#151419"/>
+      <stop offset="100%" stop-color="#0d0c10"/>
+    </linearGradient>
+
+    <linearGradient id="kt-red" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#e11d25"/>
+      <stop offset="100%" stop-color="#8b0e14"/>
+    </linearGradient>
+
+    <linearGradient id="kt-gold" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#fff07a"/>
+      <stop offset="48%" stop-color="#facc15"/>
+      <stop offset="100%" stop-color="#ca8a04"/>
+    </linearGradient>
+
+    <linearGradient id="window-glow" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#fff4b8"/>
+      <stop offset="100%" stop-color="#f59e0b"/>
+    </linearGradient>
+
+    <radialGradient id="fire-glow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#ff9922" stop-opacity="0.72"/>
+      <stop offset="55%" stop-color="#ea580c" stop-opacity="0.24"/>
+      <stop offset="100%" stop-color="#ea580c" stop-opacity="0"/>
+    </radialGradient>
+
+    <radialGradient id="sign-glow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#fbbf24" stop-opacity="0.45"/>
+      <stop offset="55%" stop-color="#dc2626" stop-opacity="0.2"/>
+      <stop offset="100%" stop-color="#dc2626" stop-opacity="0"/>
+    </radialGradient>
+
+    <filter id="glow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="7" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+
+    <filter id="grunge" x="0%" y="0%" width="100%" height="100%">
+      <feTurbulence type="fractalNoise" baseFrequency="0.78" numOctaves="3" stitchTiles="stitch" result="noise"/>
+      <feColorMatrix type="saturate" values="0" in="noise" result="gray"/>
+      <feComponentTransfer in="gray" result="alphaNoise">
+        <feFuncA type="linear" slope="0.09"/>
+      </feComponentTransfer>
+    </filter>
+  </defs>
+
+  <!-- 1. SKY & SAN GABRIEL MOUNTAINS -->
+  <rect width="1600" height="580" fill="url(#sky)"/>
+  <!-- Hazy dusk cloud bands -->
+  <path d="M0 240 Q320 205 640 238 T1280 226 T1600 245 L1600 320 L0 320 Z" fill="#502235" opacity="0.45"/>
+  <path d="M0 310 Q420 280 860 315 T1600 295 L1600 410 L0 410 Z" fill="#9a3a2a" opacity="0.32"/>
+
+  <!-- San Gabriel Mountains silhouette -->
+  <path d="M0 470 L160 390 L330 432 L520 355 L740 418 L940 340 L1150 405 L1360 365 L1600 435 L1600 540 L0 540 Z" fill="#1d1424" opacity="0.88"/>
+  <path d="M0 490 L220 435 L460 475 L690 422 L920 468 L1190 420 L1440 460 L1600 440 L1600 550 L0 550 Z" fill="#15101b"/>
+
+  <!-- Distant El Monte Palm Trees -->
+  <g fill="#0e0a12">
+    <!-- Palm 1 -->
+    <path d="M510 510 Q502 360 490 225 L502 225 Q516 360 526 510 Z"/>
+    <path d="M495 228 Q435 198 395 232 Q445 224 495 236 Z"/>
+    <path d="M495 226 Q442 162 410 176 Q456 188 496 230 Z"/>
+    <path d="M498 225 Q510 155 548 165 Q518 190 502 228 Z"/>
+    <path d="M500 228 Q560 188 596 216 Q548 214 500 236 Z"/>
+    <path d="M498 232 Q545 230 572 268 Q530 245 496 238 Z"/>
+
+    <!-- Palm 2 -->
+    <path d="M1070 515 Q1084 375 1104 235 L1116 237 Q1098 375 1086 515 Z"/>
+    <path d="M1110 238 Q1048 205 1012 242 Q1062 232 1110 244 Z"/>
+    <path d="M1110 236 Q1074 170 1038 182 Q1082 198 1110 238 Z"/>
+    <path d="M1114 236 Q1138 166 1176 180 Q1142 204 1116 238 Z"/>
+    <path d="M1115 240 Q1176 206 1212 238 Q1166 230 1116 246 Z"/>
+    <path d="M1112 244 Q1156 248 1180 286 Q1142 260 1110 248 Z"/>
+
+    <!-- Palm 3 (far left behind King Taco) -->
+    <path d="M115 490 Q105 330 88 180 L102 180 Q120 330 132 490 Z"/>
+    <path d="M95 182 Q30 152 -8 192 Q45 180 95 190 Z"/>
+    <path d="M96 180 Q50 118 14 134 Q62 148 97 184 Z"/>
+    <path d="M100 180 Q125 115 166 130 Q130 154 102 184 Z"/>
+    <path d="M101 184 Q165 152 202 186 Q152 178 102 190 Z"/>
+  </g>
+
+  <!-- Overhead Power Lines & Utility Poles -->
+  <g stroke="#0e0c12" stroke-width="3" fill="none" opacity="0.82">
+    <line x1="655" y1="160" x2="655" y2="530" stroke-width="9"/>
+    <line x1="628" y1="184" x2="682" y2="184" stroke-width="6"/>
+    <line x1="1285" y1="110" x2="1285" y2="540" stroke-width="11"/>
+    <line x1="1248" y1="142" x2="1322" y2="142" stroke-width="7"/>
+    <path d="M0 150 Q330 220 655 184 Q970 238 1285 142 Q1440 168 1600 132" stroke-width="2.4"/>
+    <path d="M0 178 Q340 248 655 198 Q980 264 1285 160 Q1450 192 1600 156" stroke-width="2"/>
+  </g>
+
+  <!-- 2. PARKING LOT ASPHALT & SIDEWALK CURB -->
+  <rect x="0" y="515" width="1600" height="385" fill="url(#asphalt)"/>
+  <!-- Warm neon puddle reflections on wet Valley Blvd asphalt -->
+  <ellipse cx="420" cy="705" rx="220" ry="38" fill="#dc2626" opacity="0.16"/>
+  <ellipse cx="470" cy="690" rx="160" ry="26" fill="#facc15" opacity="0.14"/>
+  <ellipse cx="1180" cy="720" rx="190" ry="34" fill="#ea580c" opacity="0.18"/>
+  <!-- Parking lot stripes & cracks -->
+  <g stroke="#e2d9b8" stroke-width="6" opacity="0.28">
+    <line x1="590" y1="620" x2="495" y2="755"/>
+    <line x1="780" y1="620" x2="770" y2="765"/>
+    <line x1="970" y1="620" x2="1055" y2="755"/>
+  </g>
+  <g stroke="#08070a" stroke-width="3" fill="none" opacity="0.72">
+    <path d="M510 780 L595 752 L645 774 L725 745"/>
+    <path d="M840 810 L935 778 L1010 792"/>
+    <path d="M295 820 L385 802 L430 835"/>
+  </g>
+
+  <!-- Foreground Sidewalk & Concrete Curb -->
+  <polygon points="0,635 450,635 385,900 0,900" fill="#3a3634" stroke="#121012" stroke-width="5"/>
+  <polygon points="1160,635 1600,635 1600,900 1225,900" fill="#383432" stroke="#121012" stroke-width="5"/>
+  <line x1="0" y1="635" x2="450" y2="635" stroke="#5c5650" stroke-width="7"/>
+  <line x1="1160" y1="635" x2="1600" y2="635" stroke="#5c5650" stroke-width="7"/>
+
+  <!-- 3. ICONIC LOS ANGELES / EL MONTE "KING TACO" WALK-UP RESTAURANT (LEFT SIDE) -->
+  <g id="king-taco-building">
+    <!-- Glow behind sign -->
+    <ellipse cx="290" cy="245" rx="280" ry="135" fill="url(#sign-glow)"/>
+
+    <!-- Main white stucco building (weathered & gritty) -->
+    <polygon points="18,325 565,360 565,632 18,632" fill="#d9cfb8" stroke="#120e10" stroke-width="6"/>
+    <!-- Stucco grime & weathering -->
+    <polygon points="18,565 565,575 565,632 18,632" fill="#9c917d" opacity="0.55"/>
+    <rect x="42" y="365" width="90" height="40" fill="#b4a790" opacity="0.4"/>
+    <rect x="370" y="510" width="140" height="60" fill="#8b7f6d" opacity="0.35"/>
+
+    <!-- Iconic Red Roof Fascia Band -->
+    <polygon points="8,295 578,334 578,392 8,364" fill="url(#kt-red)" stroke="#14090a" stroke-width="6"/>
+    <!-- Yellow trim stripe along fascia -->
+    <polygon points="10,356 576,385 576,396 10,368" fill="#facc15" stroke="#14090a" stroke-width="3"/>
+
+    <!-- Giant Iconic KING TACO Rooftop Sign + Golden Crown! -->
+    <g transform="translate(46, 108)">
+      <!-- Sign steel support legs -->
+      <rect x="52" y="162" width="14" height="44" fill="#231f24" stroke="#0d0a0c" stroke-width="4"/>
+      <rect x="348" y="176" width="14" height="44" fill="#231f24" stroke="#0d0a0c" stroke-width="4"/>
+      <!-- Sign Backing Box (classic bold yellow & red!) -->
+      <rect x="10" y="64" width="404" height="114" rx="14" fill="url(#kt-red)" stroke="#14090a" stroke-width="7"/>
+      <rect x="20" y="74" width="384" height="94" rx="9" fill="none" stroke="#facc15" stroke-width="5"/>
+
+      <!-- Big Golden Royal Crown atop sign -->
+      <path d="M148 68 L134 16 L176 42 L212 4 L248 42 L290 16 L276 68 Z" fill="url(#kt-gold)" stroke="#14090a" stroke-width="6" stroke-linejoin="round" filter="url(#glow)"/>
+      <circle cx="134" cy="14" r="9" fill="#fef08a" stroke="#14090a" stroke-width="4"/>
+      <circle cx="212" cy="4" r="11" fill="#fef08a" stroke="#14090a" stroke-width="4"/>
+      <circle cx="290" cy="14" r="9" fill="#fef08a" stroke="#14090a" stroke-width="4"/>
+      <circle cx="176" cy="52" r="6" fill="#dc2626"/>
+      <circle cx="212" cy="48" r="7" fill="#dc2626"/>
+      <circle cx="248" cy="52" r="6" fill="#dc2626"/>
+
+      <!-- Bold KING TACO Lettering -->
+      <text x="212" y="140" text-anchor="middle" font-family="'Impact', 'Arial Black', sans-serif" font-size="68" font-weight="900" letter-spacing="3" fill="#fde047" stroke="#14090a" stroke-width="8" paint-order="stroke" filter="url(#glow)">KING TACO</text>
+      <text x="212" y="160" text-anchor="middle" font-family="'Arial Black', sans-serif" font-size="14" font-weight="900" letter-spacing="4" fill="#ffffff">EL MONTE · LOS ANGELES</text>
+    </g>
+
+    <!-- Red & White Striped Walk-Up Awning -->
+    <polygon points="40,418 538,442 526,482 28,464" fill="#c81e24" stroke="#14090a" stroke-width="5"/>
+    <g fill="#f3eee2" opacity="0.9">
+      <polygon points="82,420 124,422 116,467 74,465"/>
+      <polygon points="168,424 210,426 202,471 160,469"/>
+      <polygon points="254,428 296,430 288,474 246,472"/>
+      <polygon points="340,432 382,434 374,478 332,476"/>
+      <polygon points="426,436 468,438 460,481 418,479"/>
+    </g>
+
+    <!-- Glowing Walk-Up Order Windows -->
+    <rect x="64" y="476" width="166" height="96" fill="url(#window-glow)" stroke="#181214" stroke-width="6"/>
+    <rect x="258" y="484" width="160" height="92" fill="url(#window-glow)" stroke="#181214" stroke-width="6"/>
+    <!-- Window counter sill & silhouette menu -->
+    <rect x="52" y="568" width="190" height="16" fill="#686058" stroke="#140f12" stroke-width="4"/>
+    <rect x="246" y="572" width="184" height="16" fill="#686058" stroke="#140f12" stroke-width="4"/>
+    <text x="147" y="510" text-anchor="middle" font-family="'Arial Black', sans-serif" font-size="16" fill="#991b1b">ORDER HERE</text>
+    <text x="338" y="516" text-anchor="middle" font-family="'Arial Black', sans-serif" font-size="16" fill="#991b1b">PICK UP</text>
+    <!-- Red salsa bottle & menu board -->
+    <rect x="444" y="488" width="84" height="114" rx="4" fill="#1b181b" stroke="#facc15" stroke-width="4"/>
+    <text x="486" y="512" text-anchor="middle" font-family="'Arial Black', sans-serif" font-size="13" fill="#facc15">TACOS</text>
+    <text x="486" y="532" text-anchor="middle" font-family="'Arial Black', sans-serif" font-size="11" fill="#f87171">ASADA</text>
+    <text x="486" y="550" text-anchor="middle" font-family="'Arial Black', sans-serif" font-size="11" fill="#fde68a">AL PASTOR</text>
+    <text x="486" y="568" text-anchor="middle" font-family="'Arial Black', sans-serif" font-size="11" fill="#f87171">BURRITOS</text>
+    <text x="486" y="586" text-anchor="middle" font-family="'Arial Black', sans-serif" font-size="11" fill="#fde68a">RED SALSA</text>
+  </g>
+
+  <!-- Green Street Sign: VALLEY BLVD / EL MONTE -->
+  <g transform="translate(566, 365)">
+    <rect x="28" y="20" width="8" height="255" fill="#4b4a4e" stroke="#111014" stroke-width="3"/>
+    <rect x="-24" y="0" width="136" height="34" rx="5" fill="#166534" stroke="#e2e8f0" stroke-width="3"/>
+    <text x="44" y="23" text-anchor="middle" font-family="'Arial Black', sans-serif" font-size="14" fill="#ffffff" letter-spacing="1">VALLEY BLVD</text>
+  </g>
+
+  <!-- 4. RIGHT SIDE: EL MONTE STRIP-MALL WALL, PATIO TABLE & FLAMING BARREL -->
+  <g id="right-scene">
+    <!-- Weathered El Monte brick/cinderblock building on right -->
+    <polygon points="1090,348 1600,290 1600,632 1090,632" fill="#463834" stroke="#120e10" stroke-width="6"/>
+    <!-- Glowing neon "TACOS · LOTTO · PAWN" strip sign -->
+    <rect x="1125" y="388" width="290" height="58" rx="6" fill="#1a1216" stroke="#f59e0b" stroke-width="5"/>
+    <text x="1270" y="427" text-anchor="middle" font-family="'Impact', 'Arial Black', sans-serif" font-size="30" letter-spacing="2" fill="#fbbf24" filter="url(#glow)">CHECK CASH · PAWN</text>
+    <!-- Metal roll-up security gate -->
+    <rect x="1150" y="472" width="175" height="158" fill="#2c2a2e" stroke="#121014" stroke-width="5"/>
+    <g stroke="#1b1a1d" stroke-width="3">
+      <line x1="1152" y1="495" x2="1323" y2="495"/>
+      <line x1="1152" y1="518" x2="1323" y2="518"/>
+      <line x1="1152" y1="541" x2="1323" y2="541"/>
+      <line x1="1152" y1="564" x2="1323" y2="564"/>
+      <line x1="1152" y1="587" x2="1323" y2="587"/>
+      <line x1="1152" y1="610" x2="1323" y2="610"/>
+    </g>
+
+    <!-- Roaring Flaming Trash Barrel on Right Curb -->
+    <ellipse cx="1485" cy="595" rx="145" ry="125" fill="url(#fire-glow)"/>
+    <g transform="translate(1432, 540)">
+      <!-- Fire flames -->
+      <path d="M18 92 Q8 40 42 8 Q52 46 72 16 Q98 48 92 92 Z" fill="#f97316" stroke="#180d05" stroke-width="4" filter="url(#glow)"/>
+      <path d="M32 92 Q34 52 54 32 Q72 56 76 92 Z" fill="#fef08a"/>
+      <!-- Rusted 55-gallon steel drum -->
+      <rect x="10" y="88" width="90" height="132" rx="6" fill="#443832" stroke="#120e0e" stroke-width="5"/>
+      <line x1="10" y1="128" x2="100" y2="128" stroke="#181212" stroke-width="6"/>
+      <line x1="10" y1="176" x2="100" y2="176" stroke="#181212" stroke-width="6"/>
+    </g>
+
+    <!-- Tipped Shopping Cart near middle-right -->
+    <g transform="translate(1058, 636) rotate(-14)" stroke="#8e959e" stroke-width="3.5" fill="none">
+      <rect x="0" y="0" width="92" height="52" rx="4"/>
+      <line x1="22" y1="0" x2="22" y2="52"/>
+      <line x1="46" y1="0" x2="46" y2="52"/>
+      <line x1="70" y1="0" x2="70" y2="52"/>
+      <line x1="0" y1="18" x2="92" y2="18"/>
+      <line x1="0" y1="36" x2="92" y2="36"/>
+      <circle cx="14" cy="60" r="8" fill="#18181b"/>
+      <circle cx="78" cy="60" r="8" fill="#18181b"/>
+    </g>
+  </g>
+
+  <!-- 5. HANS MOLEMAN SLEEPING ON THE GROUND OUTSIDE KING TACO (LEFT FOREGROUND!) -->
+  <g id="sleeping-moleman" transform="translate(36, 650)">
+    <!-- Ground shadow + flattened cardboard mattress -->
+    <polygon points="0,152 330,136 355,212 18,224" fill="#6b5134" stroke="#140f0c" stroke-width="5"/>
+    <line x1="18" y1="178" x2="335" y2="164" stroke="#4d3924" stroke-width="3"/>
+
+    <!-- Curled-up dirty patched trench coat body -->
+    <ellipse cx="188" cy="128" rx="112" ry="62" fill="#8b7d5b" stroke="#140f0c" stroke-width="6"/>
+    <!-- Stitched coat patches -->
+    <rect x="148" y="100" width="44" height="36" rx="4" transform="rotate(-8 170 118)" fill="#5c513e" stroke="#140f0c" stroke-width="3.5"/>
+    <path d="M148 104 L156 112 M186 102 L194 110 M152 132 L160 138" stroke="#e5dec9" stroke-width="2.5"/>
+
+    <!-- Hand-stitched pants & tucked boots sticking out right -->
+    <path d="M262 126 Q314 128 326 164 L274 176 Q254 152 246 138 Z" fill="#3a3630" stroke="#140f0c" stroke-width="5"/>
+    <!-- Crude visible white thread stitches on pants! -->
+    <path d="M276 138 L292 146 M280 148 L296 156 M284 158 L300 166" stroke="#e5dec9" stroke-width="3"/>
+    <ellipse cx="324" cy="176" rx="28" ry="15" fill="#231f1c" stroke="#0d0b0a" stroke-width="5"/>
+
+    <!-- Resting head on folded arm: old, roundish, bearded, wearing knitted beanie + crooked round glasses -->
+    <g transform="translate(86, 128) rotate(-14)">
+      <!-- Round old-man face -->
+      <circle cx="0" cy="0" r="44" fill="#d9ad7e" stroke="#140f0c" stroke-width="5.5"/>
+      <!-- Knitted beanie cap -->
+      <path d="M-44 -4 C-46 -48 34 -54 42 -10 Z" fill="#3e473f" stroke="#140f0c" stroke-width="5.5"/>
+      <rect x="-46" y="-16" width="90" height="18" rx="8" fill="#4f5a50" stroke="#140f0c" stroke-width="4.5"/>
+      <!-- Grey-brown beard -->
+      <path d="M-36 10 C-36 46 34 48 38 12 C20 26 -16 26 -36 10 Z" fill="#7d7669" stroke="#140f0c" stroke-width="4.5"/>
+      <!-- Crooked thick round glasses with closed peaceful sleeping eyes -->
+      <circle cx="-14" cy="4" r="15" fill="#cfe9f5" fill-opacity="0.72" stroke="#141418" stroke-width="5"/>
+      <circle cx="18" cy="6" r="15" fill="#cfe9f5" fill-opacity="0.72" stroke="#141418" stroke-width="5"/>
+      <line x1="1" y1="5" x2="3" y2="5" stroke="#141418" stroke-width="5"/>
+      <path d="M-21 5 Q-14 11 -7 5" fill="none" stroke="#140f0c" stroke-width="3.5"/>
+      <path d="M11 7 Q18 13 25 7" fill="none" stroke="#140f0c" stroke-width="3.5"/>
+      <!-- Snoring little open mouth -->
+      <ellipse cx="2" cy="24" rx="7" ry="5" fill="#3f1d1d" stroke="#140f0c" stroke-width="2.5"/>
+    </g>
+
+    <!-- Crooked wooden cane lying across his lap -->
+    <path d="M44 188 L268 158 Q294 154 294 132 Q294 114 274 118" fill="none" stroke="#6b4423" stroke-width="11" stroke-linecap="round"/>
+    <path d="M44 188 L268 158 Q294 154 294 132 Q294 114 274 118" fill="none" stroke="#140f0c" stroke-width="3"/>
+
+    <!-- Empty King Taco foil wrapper & red salsa cup beside him -->
+    <polygon points="348,186 392,180 398,200 344,204" fill="#d4d4d8" stroke="#18181b" stroke-width="3"/>
+    <rect x="404" y="182" width="18" height="20" rx="3" fill="#dc2626" stroke="#18181b" stroke-width="3"/>
+
+    <!-- Floating comic "Zzz" snores -->
+    <g font-family="'Impact', 'Arial Black', sans-serif" fill="#fef08a" stroke="#140f0c" stroke-width="4" paint-order="stroke">
+      <text x="84" y="64" font-size="28" transform="rotate(-12 84 64)">Z</text>
+      <text x="114" y="34" font-size="34" transform="rotate(8 114 34)">Z</text>
+      <text x="150" y="4" font-size="42" transform="rotate(-6 150 4)">Z</text>
+    </g>
+  </g>
+
+  <!-- 6. THE WARTHOG SLEEPING ON THE GROUND OUTSIDE KING TACO (RIGHT FOREGROUND!) -->
+  <g id="sleeping-warthog" transform="translate(1150, 618)">
+    <!-- Ground shadow -->
+    <ellipse cx="215" cy="212" rx="195" ry="42" fill="#09080c" opacity="0.72"/>
+
+    <!-- Bulging Black Trash Bag of Aluminum Cans leaning next to him -->
+    <g transform="translate(18, 92)">
+      <path d="M22 118 C4 74 18 26 68 18 C116 14 146 64 132 116 Z" fill="#181b20" stroke="#08090c" stroke-width="6"/>
+      <path d="M44 22 L66 2 L84 20" fill="#181b20" stroke="#dc2626" stroke-width="5"/>
+      <!-- Crushed cans spilling out -->
+      <rect x="-12" y="106" width="24" height="14" rx="4" transform="rotate(-22 0 113)" fill="#dc2626" stroke="#0c0a0e" stroke-width="3"/>
+      <rect x="18" y="118" width="24" height="14" rx="4" transform="rotate(14 30 125)" fill="#38bdf8" stroke="#0c0a0e" stroke-width="3"/>
+    </g>
+
+    <!-- Sprawled heavy legs in patched cargo shorts -->
+    <path d="M136 168 L58 202 L72 232 L166 208 Z" fill="#4f483a" stroke="#140f0c" stroke-width="5.5"/>
+    <path d="M196 178 L152 224 L184 242 L240 202 Z" fill="#453f33" stroke="#140f0c" stroke-width="5.5"/>
+    <!-- Big scuffed work boots -->
+    <ellipse cx="52" cy="218" rx="28" ry="16" fill="#231f1c" stroke="#0d0b0a" stroke-width="5"/>
+    <ellipse cx="164" cy="236" rx="28" ry="16" fill="#231f1c" stroke="#0d0b0a" stroke-width="5"/>
+
+    <!-- Roundish pot-belly in dirty stained undershirt + ragged patched denim vest -->
+    <ellipse cx="242" cy="148" rx="92" ry="74" fill="#c7bfa8" stroke="#140f0c" stroke-width="6"/>
+    <!-- Salsa & grime stains on belly -->
+    <circle cx="222" cy="162" r="16" fill="#9a3412" opacity="0.55"/>
+    <circle cx="264" cy="176" r="10" fill="#785028" opacity="0.5"/>
+    <!-- Ragged open denim vest flaps -->
+    <path d="M168 92 C148 128 152 174 186 196 L204 182 C188 156 188 122 198 96 Z" fill="#3a526e" stroke="#140f0c" stroke-width="5.5"/>
+    <path d="M312 88 C334 128 334 176 300 198 L280 182 C298 156 296 122 284 94 Z" fill="#3a526e" stroke="#140f0c" stroke-width="5.5"/>
+
+    <!-- Big sleeping old-man head tilted back with GIANT BUSHY WHITE BEARD & burnt-down cigarette! -->
+    <g transform="translate(244, 62) rotate(12)">
+      <!-- Wild white hair tufts -->
+      <path d="M-56 -8 L-72 -24 L-48 -28 L-58 -48 L-30 -40 L-12 -56 L12 -46 L38 -56 L48 -34 L72 -32 L54 -8 Z" fill="#e2e8f0" stroke="#140f0c" stroke-width="5" stroke-linejoin="round"/>
+      <!-- Round grizzled face -->
+      <circle cx="0" cy="0" r="46" fill="#d9a97e" stroke="#140f0c" stroke-width="5.5"/>
+      <!-- Heavy white sleeping brows & closed snoring eyes -->
+      <path d="M-28 -14 L-6 -8" stroke="#f1f5f9" stroke-width="8" stroke-linecap="round"/>
+      <path d="M8 -8 L30 -14" stroke="#f1f5f9" stroke-width="8" stroke-linecap="round"/>
+      <path d="M-24 0 Q-14 7 -4 0" fill="none" stroke="#140f0c" stroke-width="4"/>
+      <path d="M8 0 Q18 7 28 0" fill="none" stroke="#140f0c" stroke-width="4"/>
+      <!-- GIANT BUSHY WHITE BEARD cascading down his chest! -->
+      <path d="M-48 8 C-56 58 -36 106 0 116 C38 106 58 58 48 8 C26 24 -26 24 -48 8 Z" fill="#f1f5f9" stroke="#140f0c" stroke-width="5.5" stroke-linejoin="round"/>
+      <path d="M-24 44 L-16 88 M0 48 L0 102 M24 44 L16 88" stroke="#94a3b8" stroke-width="3.5" stroke-linecap="round"/>
+      <!-- White mustache -->
+      <path d="M-32 18 Q-12 8 0 18 Q12 8 32 18 Q16 32 0 24 Q-16 32 -32 18 Z" fill="#ffffff" stroke="#140f0c" stroke-width="4"/>
+      <!-- Dangling lit cigarette with curling smoke wisp -->
+      <g transform="translate(18, 22) rotate(14)">
+        <rect x="0" y="-4" width="12" height="8" fill="#d9944e" stroke="#140f0c" stroke-width="2.5"/>
+        <rect x="12" y="-4" width="24" height="8" fill="#f8fafc" stroke="#140f0c" stroke-width="2.5"/>
+        <circle cx="38" cy="0" r="4.5" fill="#ff5500" filter="url(#glow)"/>
+        <path d="M38 -6 Q48 -24 38 -42 Q28 -62 44 -82" fill="none" stroke="#cbd5e1" stroke-width="3.5" opacity="0.65"/>
+      </g>
+    </g>
+
+    <!-- Floating comic "Zzz" snores -->
+    <g font-family="'Impact', 'Arial Black', sans-serif" fill="#fef08a" stroke="#140f0c" stroke-width="4" paint-order="stroke">
+      <text x="168" y="24" font-size="30" transform="rotate(-14 168 24)">Z</text>
+      <text x="136" y="-8" font-size="38" transform="rotate(8 136 -8)">Z</text>
+      <text x="100" y="-44" font-size="46" transform="rotate(-8 100 -44)">Z</text>
+    </g>
+  </g>
+
+  <!-- Subtle dark vignette & gritty ink grain overlay to unify the whole scene -->
+  <rect width="1600" height="900" filter="url(#grunge)" pointer-events="none"/>
+</svg>

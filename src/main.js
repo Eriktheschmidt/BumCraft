@@ -194,6 +194,7 @@ const lobbyOnlineControls = document.getElementById('lobby-online-controls');
 const lobbyOnlineBody = document.getElementById('lobby-online-body');
 const lobbyPlayerCountEl = document.getElementById('lobby-player-count');
 const btnCopyInvite = document.getElementById('btn-copy-invite');
+const btnLobbyMusic = document.getElementById('btn-lobby-music');
 const btnLeaveLobby = document.getElementById('btn-leave-lobby');
 const tabLobbyOnline = document.getElementById('tab-lobby-online');
 const tabLobbyAi = document.getElementById('tab-lobby-ai');
@@ -214,7 +215,7 @@ const btnLobbyStart = document.getElementById('btn-lobby-start');
 const LOBBY_MAP_BG = {
   monrovia: './assets/lobby-skidrow.jpg',
   san_francisco: './assets/lobby-tenderloin.jpg',
-  pasadena: './assets/lobby-elmonte.jpg?v=2',
+  pasadena: './assets/lobby-elmonte.svg?v=3',
 };
 
 const AI_DIFF_META = {
@@ -518,12 +519,14 @@ function openLobbyModal(mode = 'online') {
   if (lobbyChatLog && lobbyChatLog.children.length === 0 && mode === 'online') {
     appendLobbyChat('', 'Send friends the BumCraft link — they join automatically.', true);
   }
+  if (!sound.lobbyMusicMuted) sound.startLobbyMusic();
   renderLobbyUI();
 }
 
 function closeLobbyModal() {
   lobby.active = false;
   lobbyModal?.classList.add('hidden');
+  sound.stopLobbyMusic();
   net.disconnect();
 }
 
@@ -652,6 +655,7 @@ const net = new MultiplayerManager({
       lobby.active = false;
       lobbyModal?.classList.add('hidden');
       document.getElementById('map-modal')?.classList.add('hidden');
+      sound.stopLobbyMusic();
       startMatch(msg.mapId || 'monrovia', 'jason_schmidt', {
         localFaction: msg.faction || 'ENEMY',
         isMultiplayer: true,
@@ -690,6 +694,21 @@ btnCopyInvite?.addEventListener('click', async () => {
   }
   sound.click();
 });
+
+btnLobbyMusic?.addEventListener('click', () => {
+  const on = sound.toggleLobbyMusic();
+  btnLobbyMusic.textContent = on ? '🎵' : '🔇';
+  btnLobbyMusic.style.opacity = on ? '1' : '0.55';
+});
+
+// Auto-kickstart the ridiculous 8-bit lobby song on the user's first click/key in the lobby!
+function kickLobbyMusic() {
+  if (lobby.active && !sound.muted && !sound.lobbyMusicMuted) {
+    sound.startLobbyMusic();
+  }
+}
+window.addEventListener('pointerdown', kickLobbyMusic);
+window.addEventListener('keydown', kickLobbyMusic);
 
 btnLeaveLobby?.addEventListener('click', () => {
   closeLobbyModal();
@@ -741,6 +760,7 @@ btnLobbyStart?.addEventListener('click', () => {
     lobby.active = false;
     lobbyModal?.classList.add('hidden');
     document.getElementById('map-modal')?.classList.add('hidden');
+    sound.stopLobbyMusic();
     net.disconnect();
     startMatch(lobby.mapId, 'jason_schmidt', { aiDifficulty: lobby.aiDifficulty });
     return;
@@ -760,6 +780,7 @@ btnLobbyStart?.addEventListener('click', () => {
   lobby.active = false;
   lobbyModal?.classList.add('hidden');
   document.getElementById('map-modal')?.classList.add('hidden');
+  sound.stopLobbyMusic();
 
   if (humanGuests.length === 0) {
     net.disconnect();

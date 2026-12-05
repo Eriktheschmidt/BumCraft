@@ -4,6 +4,9 @@ class SoundEngine {
   constructor() {
     this.ctx = null;
     this.muted = false;
+    this.lobbyMusicMuted = false;
+    this.lobbyMusicTimer = null;
+    this.lobbyStep = 0;
     this.voiceEnabled = true;
     this.lastHitTime = 0;
     this.lastVoiceTime = 0;
@@ -616,6 +619,132 @@ class SoundEngine {
   horn() {
     this.tone(196, 196, 0.35, 'sawtooth', 0.06, 0);
     this.tone(293.66, 293.66, 0.55, 'sawtooth', 0.07, 0.28);
+  }
+
+  // === RIDICULOUS 8-BIT NES CHIPTUNE LOBBY ANTHEM ("ALLEY BOUNCE 1989") ===
+  _midiHz(m) {
+    return 440 * Math.pow(2, (m - 69) / 12);
+  }
+
+  _chipNote(freq, dur, type = 'square', vol = 0.045, slideTo = null) {
+    const ctx = this.ensureContext();
+    if (!ctx || !freq || this.muted || this.lobbyMusicMuted) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, now);
+    if (slideTo) {
+      osc.frequency.exponentialRampToValueAtTime(Math.max(30, slideTo), now + dur);
+    }
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(vol, now + 0.008);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + dur + 0.015);
+  }
+
+  startLobbyMusic() {
+    if (this.lobbyMusicTimer) return;
+    if (this.muted || this.lobbyMusicMuted) return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    // 64-step (4-bar, 16th-note) goofy NES circus-alley funk loop!
+    // Lead melody (MIDI note numbers, 0 = rest, 'BOING'/'HONK'/'COIN' = silly 8-bit fills!)
+    const lead = [
+      72, 0, 75, 0, 78, 79, 0, 75, 72, 0, 70, 72, 0, 0, 67, 0,
+      72, 0, 75, 78, 79, 0, 84, 0, 82, 79, 78, 75, 72, 0, 'BOING', 0,
+      77, 0, 80, 0, 84, 80, 77, 0, 75, 0, 79, 0, 82, 79, 75, 0,
+      74, 75, 77, 79, 80, 79, 77, 75, 74, 0, 71, 0, 'HONK', 0, 'COIN', 0,
+    ];
+    // Fat bouncy NES triangle bassline
+    const bass = [
+      48, 0, 55, 0, 48, 0, 51, 53, 48, 0, 55, 0, 46, 0, 53, 0,
+      48, 0, 55, 0, 51, 0, 54, 0, 55, 0, 51, 0, 48, 0, 43, 0,
+      53, 0, 60, 0, 53, 0, 56, 0, 48, 0, 55, 0, 48, 0, 51, 0,
+      50, 0, 57, 0, 55, 0, 50, 0, 43, 47, 50, 55, 43, 0, 55, 0,
+    ];
+    // Silly rapid 8-bit chord arpeggios on offbeats
+    const arp = [
+      0, 60, 63, 67, 0, 60, 63, 67, 0, 60, 63, 67, 0, 58, 62, 65,
+      0, 60, 63, 67, 0, 63, 67, 70, 0, 60, 63, 67, 0, 60, 0, 0,
+      0, 65, 68, 72, 0, 65, 68, 72, 0, 60, 63, 67, 0, 60, 63, 67,
+      0, 62, 65, 69, 0, 67, 71, 74, 0, 67, 71, 74, 0, 0, 0, 0,
+    ];
+
+    const stepMs = 132; // ~114 BPM goofy arcade bounce
+    const tick = () => {
+      if (this.muted || this.lobbyMusicMuted) {
+        this.stopLobbyMusic();
+        return;
+      }
+      const s = this.lobbyStep % 64;
+      this.lobbyStep++;
+
+      // 1. Lead channel (Square wave + ridiculous comedy SFX fills!)
+      const l = lead[s];
+      if (l === 'BOING') {
+        this._chipNote(210, 0.22, 'square', 0.05, 860);
+      } else if (l === 'HONK') {
+        this._chipNote(330, 0.11, 'sawtooth', 0.055, 315);
+        setTimeout(() => {
+          if (this.lobbyMusicTimer) this._chipNote(277, 0.14, 'sawtooth', 0.055, 255);
+        }, 125);
+      } else if (l === 'COIN') {
+        this._chipNote(988, 0.07, 'square', 0.045);
+        setTimeout(() => {
+          if (this.lobbyMusicTimer) this._chipNote(1318, 0.16, 'square', 0.045);
+        }, 70);
+      } else if (typeof l === 'number' && l > 0) {
+        this._chipNote(this._midiHz(l), 0.11, 'square', 0.038);
+      }
+
+      // 2. Triangle bassline
+      const b = bass[s];
+      if (b > 0) {
+        this._chipNote(this._midiHz(b), 0.15, 'triangle', 0.068);
+      }
+
+      // 3. Soft 8-bit arpeggio shimmer
+      const a = arp[s];
+      if (a > 0) {
+        this._chipNote(this._midiHz(a), 0.065, 'square', 0.015);
+      }
+
+      // 4. 8-bit NES drums (kick on 0, 8, 10; crisp snare on 4, 12; hi-hat on odd 16ths)
+      const beat = s % 16;
+      if (beat === 0 || beat === 8 || beat === 10) {
+        this._chipNote(140, 0.09, 'triangle', 0.08, 38);
+      }
+      if (beat === 4 || beat === 12) {
+        this.noiseBurst(0.065, 2200, 1.1, 0.04);
+      } else if (beat % 2 === 1) {
+        this.noiseBurst(0.025, 6800, 2.0, 0.016);
+      }
+    };
+
+    tick();
+    this.lobbyMusicTimer = setInterval(tick, stepMs);
+  }
+
+  stopLobbyMusic() {
+    if (this.lobbyMusicTimer) {
+      clearInterval(this.lobbyMusicTimer);
+      this.lobbyMusicTimer = null;
+    }
+  }
+
+  toggleLobbyMusic() {
+    this.lobbyMusicMuted = !this.lobbyMusicMuted;
+    if (this.lobbyMusicMuted) {
+      this.stopLobbyMusic();
+    } else {
+      this.startLobbyMusic();
+    }
+    return !this.lobbyMusicMuted;
   }
 }
 
