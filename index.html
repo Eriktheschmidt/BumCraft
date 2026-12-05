@@ -198,16 +198,75 @@
       </div>
       <div class="setup-section-title">1. Select Dirty Alley Battleground (Pick your Roommate Hero in-game at the Roommate House!)</div>
       <div id="map-picker-grid" class="map-picker-grid"></div>
-      <div class="setup-section-title">2. Online 2-Player PvP</div>
+      <div class="setup-section-title">2. Online 2-Player Lobby</div>
       <div id="multiplayer-box" class="mp-box">
-        <div id="mp-status" class="mp-status">Mode: Solo Skirmish vs Eastside Syndicate AI</div>
+        <div id="mp-status" class="mp-status">Play Solo vs AI, or open a 2-Player Lobby with Ready check &amp; chat.</div>
         <div class="mp-actions">
-          <button id="btn-host-mp" class="top-btn">🌐 Host Online Room</button>
-          <button id="btn-copy-invite" class="top-btn hidden">📋 Copy Invite Link</button>
+          <button id="btn-host-mp" class="top-btn">🌐 Host Lobby</button>
+          <input id="join-room-input" class="mp-code-input" type="text" placeholder="Room code..." maxlength="24" />
+          <button id="btn-join-mp" class="top-btn">Join</button>
         </div>
       </div>
       <div class="modal-footer-actions">
-        <button id="btn-start-match" class="primary-btn">⚔️ LAUNCH SKIRMISH</button>
+        <button id="btn-start-match" class="primary-btn">⚔️ LAUNCH SOLO SKIRMISH</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Clean 2-Player Online Lobby Overlay (with Funny Gritty Back-Alley Artwork Background & Press-Enter Chat!) -->
+  <div id="lobby-modal" class="modal lobby-backdrop hidden">
+    <div class="modal-card lobby-card">
+      <div class="lobby-header">
+        <div>
+          <h2>🔥 BUMCRAFT — 2-PLAYER LOBBY</h2>
+          <div id="lobby-status-line" class="lobby-sub">Opening room...</div>
+        </div>
+        <div class="lobby-header-actions">
+          <span id="lobby-room-code" class="lobby-code-badge">---</span>
+          <button id="btn-copy-invite" class="top-btn">📋 Copy Invite Link</button>
+          <button id="btn-leave-lobby" class="top-btn">← Leave</button>
+        </div>
+      </div>
+
+      <div class="lobby-section-label">Battleground</div>
+      <div id="lobby-map-pills" class="lobby-map-pills">
+        <button class="lobby-map-pill selected" data-map="monrovia">🔥 Skid Row, CA</button>
+        <button class="lobby-map-pill" data-map="san_francisco">🌉 Tenderloin, SF</button>
+        <button class="lobby-map-pill" data-map="pasadena">🏚️ El Monte, CA</button>
+      </div>
+
+      <div class="lobby-section-label">Players</div>
+      <div class="lobby-players-grid">
+        <div class="lobby-player-card p1">
+          <div class="lobby-player-top">
+            <span class="lobby-team-dot p1"></span>
+            <input id="lobby-p1-name" class="lobby-name-input" type="text" value="Player 1 (Host)" maxlength="18" />
+          </div>
+          <div class="lobby-player-meta">Southwest Blue 7-Eleven</div>
+          <div id="lobby-p1-ready" class="lobby-ready-badge waiting">⏳ Not Ready</div>
+        </div>
+        <div class="lobby-player-card p2">
+          <div class="lobby-player-top">
+            <span class="lobby-team-dot p2"></span>
+            <input id="lobby-p2-name" class="lobby-name-input" type="text" value="Waiting for friend..." maxlength="18" disabled />
+          </div>
+          <div class="lobby-player-meta">Northeast Red 7-Eleven</div>
+          <div id="lobby-p2-ready" class="lobby-ready-badge empty">Waiting to join...</div>
+        </div>
+      </div>
+
+      <div class="lobby-section-label">Lobby Chat <span class="lobby-hint">(Press Enter to type)</span></div>
+      <div class="lobby-chat-box">
+        <div id="lobby-chat-log" class="lobby-chat-log"></div>
+        <div class="lobby-chat-input-row">
+          <input id="lobby-chat-input" type="text" maxlength="160" placeholder="Press Enter to chat with your friend..." autocomplete="off" />
+          <button id="btn-lobby-send" class="top-btn">Send</button>
+        </div>
+      </div>
+
+      <div class="lobby-footer">
+        <button id="btn-lobby-ready" class="lobby-ready-btn">✅ READY</button>
+        <button id="btn-lobby-start" class="primary-btn" disabled>⚔️ START GAME</button>
       </div>
     </div>
   </div>

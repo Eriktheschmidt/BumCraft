@@ -33,31 +33,34 @@ export class MultiplayerManager {
     return url.toString();
   }
 
-  openTelegramShare(mapId, mapName) {
-    const inviteUrl = this.getInviteUrl(mapId);
-    const text = `1v1 me in BumCraft (${mapName})! Click to jump straight into our 2-player browser match:`;
-    const tgUrl = `https://t.me/share/url?url=${encodeURIComponent(inviteUrl)}&text=${encodeURIComponent(text)}`;
-    window.open(tgUrl, '_blank', 'noopener');
+  disconnect() {
+    this.connected = false;
+    this.role = 'SOLO';
+    this.roomId = null;
+    try {
+      if (this.conn) this.conn.close();
+    } catch {}
+    try {
+      if (this.peer) this.peer.destroy();
+    } catch {}
+    this.conn = null;
+    this.peer = null;
   }
 
   async hostRoom(mapId) {
     try {
-      this.onStatus('Opening 2-Player WebRTC room...');
+      this.onStatus('Opening 2-Player Online Lobby...');
       const Peer = await this.ensurePeerJS();
       if (this.peer) this.peer.destroy();
 
       this.roomId = `bumcraft-${Math.random().toString(36).slice(2, 8)}`;
       this.role = 'HOST';
+      this.connected = false;
       this.peer = new Peer(this.roomId);
 
       return await new Promise((resolve) => {
         this.peer.on('open', () => {
-          const isLocal = location.hostname === 'localhost' || location.hostname === '127.0.0.1';
-          this.onStatus(
-            isLocal
-              ? `2P Room Ready (${this.roomId}) — Play Solo now, or deploy BumCraft online so Telegram friends can join remotely!`
-              : `2P Room Ready (${this.roomId})! Share on Telegram — match switches to 2-Player PvP the moment your friend clicks!`
-          );
+          this.onStatus(`Lobby Open — Share link or code "${this.roomId}" with your friend!`);
           resolve(true);
         });
 
@@ -69,57 +72,65 @@ export class MultiplayerManager {
           this.conn = conn;
           conn.on('open', () => {
             this.connected = true;
-            this.onStatus('Player 2 joined via Telegram link! Launching 2-Player PvP...');
+            this.onStatus('Player 2 joined the lobby!');
             if (this.onPeerConnected) this.onPeerConnected('HOST');
           });
           conn.on('data', (msg) => this.onMessage && this.onMessage(msg));
           conn.on('close', () => {
             this.connected = false;
-            this.onStatus('Player 2 disconnected.');
+            this.onStatus('Player 2 left the lobby.');
             if (this.onPeerDisconnected) this.onPeerDisconnected();
           });
         });
 
         this.peer.on('error', (err) => {
-          this.onStatus(`P2P Notice: ${err.message || err.type}`);
+          this.onStatus(`Connection error: ${err.message || err.type}`);
           resolve(false);
         });
       });
     } catch (e) {
-      this.onStatus(`Solo mode (${e.message})`);
+      this.onStatus(`Offline (${e.message})`);
       return false;
     }
   }
 
   async joinRoom(roomId) {
     try {
-      this.onStatus(`Joining 2-Player BumCraft room ${roomId}...`);
+      const cleanId = (roomId || '').trim();
+      if (!cleanId) return false;
+      this.onStatus(`Connecting to lobby ${cleanId}...`);
       const Peer = await this.ensurePeerJS();
       if (this.peer) this.peer.destroy();
-      this.roomId = roomId;
+      this.roomId = cleanId;
       this.role = 'GUEST';
+      this.connected = false;
       this.peer = new Peer();
 
-      this.peer.on('open', () => {
-        this.conn = this.peer.connect(roomId, { reliable: true });
-        this.conn.on('open', () => {
-          this.connected = true;
-          this.onStatus(`Connected to Host (${roomId}) as Player 2! Starting 2-Player PvP...`);
-          if (this.onPeerConnected) this.onPeerConnected('GUEST');
+      return await new Promise((resolve) => {
+        this.peer.on('open', () => {
+          this.conn = this.peer.connect(cleanId, { reliable: true });
+          this.conn.on('open', () => {
+            this.connected = true;
+            this.onStatus(`Connected to ${cleanId} as Player 2!`);
+            if (this.onPeerConnected) this.onPeerConnected('GUEST');
+            resolve(true);
+          });
+          this.conn.on('data', (msg) => this.onMessage && this.onMessage(msg));
+          this.conn.on('close', () => {
+            this.connected = false;
+            this.onStatus('Disconnected from Host.');
+            if (this.onPeerDisconnected) this.onPeerDisconnected();
+          });
         });
-        this.conn.on('data', (msg) => this.onMessage && this.onMessage(msg));
-        this.conn.on('close', () => {
-          this.connected = false;
-          this.onStatus('Disconnected from Host.');
-          if (this.onPeerDisconnected) this.onPeerDisconnected();
-        });
-      });
 
-      this.peer.on('error', (err) => {
-        this.onStatus(`Could not join room (${err.message || err.type}). Playing Solo vs AI.`);
+        this.peer.on('error', (err) => {
+          this.onStatus(`Could not join lobby (${err.message || err.type}).`);
+          resolve(false);
+        });
       });
     } catch (e) {
-      this.onStatus(`Could not join room: ${e.message}`);
+      this.onStatus(`Could not join lobby: ${e.message}`);
+      return false;
     }
   }
 
