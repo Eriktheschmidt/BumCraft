@@ -460,7 +460,7 @@ function renderLobbyUI() {
 
   lobbyMapPills.forEach((pill) => {
     pill.classList.toggle('selected', pill.dataset.map === lobby.mapId);
-    pill.disabled = !isHost;
+    pill.disabled = false;
   });
 
   lobbyDiffPills.forEach((pill) => {
@@ -624,6 +624,12 @@ const net = new MultiplayerManager({
         }
       }
       renderLobbyUI();
+    } else if (msg.type === 'requestMap' && net.role === 'HOST' && msg.mapId) {
+      lobby.mapId = msg.mapId;
+      if (hud) hud.selectedMapId = lobby.mapId;
+      sound.click();
+      renderLobbyUI();
+      broadcastLobbyState();
     } else if (msg.type === 'playerUpdate' && net.role === 'HOST') {
       const p = lobby.players.find((pl) => pl.id === fromPeerId);
       if (p) {
@@ -716,12 +722,15 @@ lobbyDiffPills.forEach((pill) => {
 
 lobbyMapPills.forEach((pill) => {
   pill.addEventListener('click', () => {
-    if (lobby.mode !== 'ai' && net.role !== 'HOST' && net.role !== 'SOLO') return;
     lobby.mapId = pill.dataset.map;
     if (hud) hud.selectedMapId = lobby.mapId;
     sound.click();
     renderLobbyUI();
-    broadcastLobbyState();
+    if (net.role === 'HOST') {
+      broadcastLobbyState();
+    } else if (net.role === 'GUEST') {
+      net.send({ type: 'requestMap', mapId: lobby.mapId });
+    }
   });
 });
 
