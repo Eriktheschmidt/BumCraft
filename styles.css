@@ -1312,6 +1312,12 @@ html, body {
 .lobby-glass-btn.icon-only {
   padding: 6px 10px;
   color: rgba(241, 245, 249, 0.8);
+  /* Emoji glyphs (🎵) render in their own dark colours — neutralise them so they read on the glass */
+  filter: grayscale(1) brightness(1.6);
+}
+
+.lobby-glass-btn.icon-only:hover {
+  filter: grayscale(1) brightness(2.2);
 }
 
 .lobby-code-badge {
@@ -1374,7 +1380,7 @@ html, body {
   font-weight: 500;
   text-transform: none;
   letter-spacing: 0;
-  color: rgba(241, 245, 249, 0.5);
+  color: rgba(241, 245, 249, 0.62);
 }
 
 .lobby-pills-row {
@@ -1396,11 +1402,16 @@ html, body {
   transition: all 0.15s ease;
 }
 
-.lobby-map-pill:hover:not(:disabled),
-.lobby-diff-pill:hover:not(:disabled) {
+.lobby-map-pill:not(.selected):hover:not(:disabled),
+.lobby-diff-pill:not(.selected):hover:not(:disabled) {
   background: rgba(255, 255, 255, 0.15);
   border-color: rgba(255, 255, 255, 0.34);
   color: #ffffff;
+}
+
+.lobby-map-pill.selected:hover,
+.lobby-diff-pill.selected:hover {
+  filter: brightness(1.12);
 }
 
 .lobby-map-pill.selected {
@@ -1479,7 +1490,7 @@ html, body {
   inset: 0;
   pointer-events: none;
   background:
-    linear-gradient(180deg, rgba(8, 10, 14, 0.12) 0%, rgba(8, 10, 14, 0) 44%, rgba(6, 8, 12, 0.84) 100%);
+    linear-gradient(180deg, rgba(8, 10, 14, 0.12) 0%, rgba(8, 10, 14, 0) 40%, rgba(6, 8, 12, 0.6) 72%, rgba(6, 8, 12, 0.92) 100%);
 }
 
 .lobby-ai-showcase-caption {
@@ -1532,7 +1543,7 @@ html, body {
 /* 4-Player Roster (2x2 clean glass grid) */
 .lobby-players-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
 }
 
@@ -1669,19 +1680,51 @@ html, body {
 .lobby-name-input {
   flex: 1;
   min-width: 0;
-  background: rgba(0, 0, 0, 0.24);
-  border: 1px solid rgba(255, 255, 255, 0.15);
+  background: transparent;
+  border: 1px solid transparent;
   border-radius: 6px;
   color: #f8fafc;
+  font-family: inherit;
   font-size: 12.5px;
   font-weight: 700;
-  padding: 3px 7px;
+  padding: 3px 6px;
+  margin-left: -6px;
   outline: none;
   user-select: text;
+  cursor: text;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.lobby-name-input::placeholder {
+  color: rgba(248, 250, 252, 0.82);
+}
+
+.lobby-name-input:hover {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.14);
 }
 
 .lobby-name-input:focus {
+  background: rgba(0, 0, 0, 0.28);
   border-color: rgba(251, 191, 36, 0.62);
+}
+
+.lobby-name-input:focus::placeholder {
+  color: rgba(248, 250, 252, 0.4);
+}
+
+/* Your own card gets a soft gold edge + a small YOU tag so it's obvious which slot is yours */
+.lobby-player-card.is-me {
+  border-color: rgba(251, 191, 36, 0.42);
+  background: rgba(245, 158, 11, 0.08);
+}
+
+.lobby-you-tag {
+  font-size: 9px;
+  font-weight: 900;
+  letter-spacing: 1px;
+  color: rgba(253, 230, 138, 0.85);
+  flex-shrink: 0;
 }
 
 .lobby-ready-badge {
@@ -1733,8 +1776,24 @@ html, body {
 }
 
 .lobby-chat-msg.sys {
-  color: #fde047;
+  color: rgba(253, 224, 71, 0.82);
   font-size: 11.5px;
+}
+
+.lobby-chat-log::-webkit-scrollbar {
+  width: 6px;
+}
+.lobby-chat-log::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.16);
+  border-radius: 3px;
+}
+.lobby-chat-log {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
+}
+
+#lobby-chat-input::placeholder {
+  color: rgba(241, 245, 249, 0.55);
 }
 
 .lobby-chat-input-row {
@@ -1790,6 +1849,12 @@ html, body {
   box-shadow: 0 6px 22px rgba(34, 197, 94, 0.38);
 }
 
+/* Guests have no START button — let READY span the footer instead of leaving an empty gap */
+.lobby-footer:has(.lobby-start-btn.hidden) .lobby-ready-btn {
+  flex: 1;
+  margin-right: 0;
+}
+
 .lobby-start-btn {
   background: linear-gradient(180deg, rgba(245, 158, 11, 0.94) 0%, rgba(217, 119, 6, 0.96) 100%);
   border: 1px solid rgba(253, 230, 138, 0.65);
@@ -1816,4 +1881,29 @@ html, body {
   color: rgba(226, 232, 240, 0.45);
   box-shadow: none;
   cursor: not-allowed;
+}
+
+/* Smooth entrance so the panel settles onto the artwork instead of popping in */
+.lobby-backdrop:not(.hidden) .lobby-shell {
+  animation: lobbyShellIn 0.5s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes lobbyShellIn {
+  from { opacity: 0; transform: translateY(10px) scale(0.985); }
+  to { opacity: 1; transform: none; }
+}
+
+/* Mouse clicks shouldn't leave a browser focus box over the selected styling; keyboard users still get a clear ring */
+.lobby-shell button:focus,
+.lobby-shell input:focus {
+  outline: none;
+}
+
+.lobby-shell button:focus-visible {
+  outline: 2px solid rgba(251, 191, 36, 0.75);
+  outline-offset: 2px;
+}
+
+.lobby-sub {
+  transition: color 0.2s ease;
 }
