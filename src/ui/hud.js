@@ -61,9 +61,10 @@ export class HUDController {
 
     this.minimapCanvas.addEventListener('mousedown', (e) => {
       const pt = mapToWorld(e);
+      const mine = this.world.localFaction;
       if (e.button === 0) {
         if (this.input.commandMode === 'attackMove' || this.input.commandMode === 'move') {
-          const units = this.input.selected.filter((x) => x.kind === 'unit' && x.faction === 'PLAYER');
+          const units = this.input.selected.filter((x) => x.kind === 'unit' && x.faction === mine);
           this.input.issueFormationOrder(units, this.input.commandMode, pt.x, pt.z, this.input.shiftPressed);
           this.world.spawnClickMarker(pt.x, pt.z, this.input.commandMode === 'attackMove' ? 0xff4545 : 0x3dff7a);
           this.input.cancelMode();
@@ -73,7 +74,7 @@ export class HUDController {
           this.cameraCtrl.focusOn(pt.x, pt.z);
         }
       } else if (e.button === 2) {
-        const units = this.input.selected.filter((x) => x.kind === 'unit' && x.faction === 'PLAYER');
+        const units = this.input.selected.filter((x) => x.kind === 'unit' && x.faction === mine);
         if (units.length > 0) {
           this.input.issueFormationOrder(units, 'move', pt.x, pt.z, this.input.shiftPressed);
           this.world.spawnClickMarker(pt.x, pt.z, 0x3dff7a);
@@ -81,6 +82,50 @@ export class HUDController {
         }
       }
     });
+
+    // Touch pan & targeted order on Minimap (Phones & Tablets)
+    this.minimapCanvas.addEventListener(
+      'touchstart',
+      (e) => {
+        e.preventDefault();
+        const t = e.touches[0];
+        if (!t) return;
+        const pt = mapToWorld(t);
+        const mine = this.world.localFaction;
+        if (this.input.commandMode === 'attackMove' || this.input.commandMode === 'move') {
+          const units = this.input.selected.filter((x) => x.kind === 'unit' && x.faction === mine);
+          this.input.issueFormationOrder(units, this.input.commandMode, pt.x, pt.z, false);
+          this.world.spawnClickMarker(pt.x, pt.z, this.input.commandMode === 'attackMove' ? 0xff4545 : 0x3dff7a);
+          this.input.cancelMode();
+          sound.order();
+          this.markDirty();
+        } else {
+          this.minimapDragging = true;
+          this.cameraCtrl.focusOn(pt.x, pt.z);
+        }
+      },
+      { passive: false }
+    );
+    this.minimapCanvas.addEventListener(
+      'touchmove',
+      (e) => {
+        e.preventDefault();
+        if (!this.minimapDragging) return;
+        const t = e.touches[0];
+        if (t) {
+          const pt = mapToWorld(t);
+          this.cameraCtrl.focusOn(pt.x, pt.z);
+        }
+      },
+      { passive: false }
+    );
+    this.minimapCanvas.addEventListener(
+      'touchend',
+      () => {
+        this.minimapDragging = false;
+      },
+      { passive: true }
+    );
 
     window.addEventListener('mousemove', (e) => {
       if (this.minimapDragging) {
@@ -163,7 +208,8 @@ export class HUDController {
 
     // Idle worker left-rail click
     document.getElementById('idle-worker-btn').addEventListener('click', () => {
-      const idles = this.world.units.filter((u) => u.alive && u.faction === 'PLAYER' && u.type.isWorker && !u.order);
+      const mine = this.world.localFaction;
+      const idles = this.world.units.filter((u) => u.alive && u.faction === mine && u.type.isWorker && !u.order);
       if (idles.length > 0) {
         const w = idles[this.input.idleWorkerCycle % idles.length];
         this.input.idleWorkerCycle++;
@@ -576,7 +622,7 @@ export class HUDController {
         hotkey: 'B',
         highlight: true,
         tooltipTitle: 'Build Structure (B)',
-        desc: 'Open Build Menu: KFC/Taco Bell, Public Library, Street Walls, Crash Pads & more!',
+        desc: 'Open Build Menu: 7-Eleven, KFC / Taco Bell, Homeless Shelter, Pawn Shop, Roommate House, Fence & Flaming Trash Can!',
         action: () => {
           this.input.cancelMode();
           this.input.commandSubmenu = 'build';
@@ -654,10 +700,27 @@ export class HUDController {
     this.input.cleanSelection();
     this.renderTopBar();
     this.renderLeftRail();
+    this.renderTouchQuickBar();
     this.renderControlGroupsBar();
     this.renderSelectionPanel();
     this.renderCommandCard();
     this.renderMinimap();
+  }
+
+  renderTouchQuickBar() {
+    const btnBox = document.getElementById('btn-touch-box');
+    const btnRotate = document.getElementById('btn-touch-rotate');
+    const btnCancel = document.getElementById('btn-touch-cancel');
+    if (btnBox) btnBox.classList.toggle('active', !!this.input?.touchBoxMode);
+    if (btnRotate) btnRotate.classList.toggle('hidden', this.input?.commandMode !== 'build');
+    if (btnCancel) {
+      const hasState =
+        !!this.input?.touchBoxMode ||
+        !!this.input?.commandMode ||
+        !!this.input?.commandSubmenu ||
+        (this.input?.selected?.length || 0) > 0;
+      btnCancel.classList.toggle('hidden', !hasState);
+    }
   }
 
   renderTopBar() {
@@ -700,8 +763,11 @@ export class HUDController {
         <span class="rail-hotkey">F${idx + 1}</span>
       `;
       btn.addEventListener('click', () => {
+        const alreadyOnly = this.input.selected.length === 1 && this.input.selected[0] === h;
         this.input.setSelection([h]);
-        this.cameraCtrl.focusOn(h.x, h.z);
+        if (alreadyOnly || this.cameraCtrl.touchActive) {
+          this.cameraCtrl.focusOn(h.x, h.z);
+        }
         sound.click();
       });
       list.appendChild(btn);
@@ -745,7 +811,9 @@ export class HUDController {
     const xpWrap = document.getElementById('hero-xp-wrap');
     const queueWrap = document.getElementById('training-queue-wrap');
 
+    const bottomHudEl = document.getElementById('bottom-hud');
     if (!primary) {
+      bottomHudEl?.classList.remove('has-hero');
       document.getElementById('unit-portrait-icon').textContent = this.world.mapConfig.icon;
       document.getElementById('unit-hp-text').textContent = '—';
       document.getElementById('unit-mp-text').textContent = '';
@@ -759,7 +827,7 @@ export class HUDController {
         <div class="stat-row"><span class="stat-label">KFC / Taco Bell</span><span class="stat-val">Supply Farm (B → F)</span></div>
         <div class="stat-row"><span class="stat-label">Homeless Shelter</span><span class="stat-val">Moleman / Warthog (B → B)</span></div>
         <div class="stat-row"><span class="stat-label">Select Hero</span><span class="stat-val">Press F1 / Skills O</span></div>
-        <div class="stat-row"><span class="stat-label">Street Walls</span><span class="stat-val">B → W (Click &amp; Drag!)</span></div>
+        <div class="stat-row"><span class="stat-label">Chain-Link Fence</span><span class="stat-val">B → W (Click &amp; Drag!)</span></div>
       `;
       this.renderInventory(null);
       return;
@@ -861,7 +929,51 @@ export class HUDController {
 
     // Hero Inventory
     const heroInSel = this.input.getActiveSubgroup().find((u) => u.type.isHero) || (primary.type.isHero ? primary : null);
+    bottomHudEl?.classList.toggle('has-hero', !!heroInSel);
     this.renderInventory(heroInSel);
+  }
+
+  attachAdaptiveTooltip(el, getTooltipArgs) {
+    el.addEventListener('mouseenter', () => {
+      if (this.cameraCtrl.touchActive || window.matchMedia('(hover: none)').matches) return;
+      const [title, costs, desc] = getTooltipArgs();
+      this.showTooltip(title, costs, desc);
+    });
+    el.addEventListener('mouseleave', () => this.hideTooltip());
+
+    // Long-press (~400ms) on Phone/Tablet inspects cost & ability tooltip without firing click!
+    let pressTimer = null;
+    let showedOnHold = false;
+    el.addEventListener(
+      'touchstart',
+      () => {
+        showedOnHold = false;
+        pressTimer = setTimeout(() => {
+          showedOnHold = true;
+          const [title, costs, desc] = getTooltipArgs();
+          this.showTooltip(title, costs, desc);
+        }, 400);
+      },
+      { passive: true }
+    );
+    const clearHold = (e) => {
+      if (pressTimer) {
+        clearTimeout(pressTimer);
+        pressTimer = null;
+      }
+      if (showedOnHold) {
+        e?.preventDefault?.();
+        setTimeout(() => this.hideTooltip(), 1600);
+      }
+    };
+    el.addEventListener('touchend', clearHold);
+    el.addEventListener('touchmove', () => {
+      if (pressTimer) {
+        clearTimeout(pressTimer);
+        pressTimer = null;
+      }
+    }, { passive: true });
+    el.addEventListener('touchcancel', clearHold, { passive: true });
   }
 
   renderInventory(hero) {
@@ -876,12 +988,14 @@ export class HUDController {
       const slot = document.createElement('div');
       slot.className = `inv-slot ${item ? 'filled' : ''}`;
       slot.innerHTML = `<span class="inv-key">${keys[i]}</span>${item ? item.icon : ''}`;
-      if (item && hero.faction === 'PLAYER') {
-        slot.addEventListener('mouseenter', () =>
-          this.showTooltip(`${item.name} (Numpad ${keys[i]})`, item.consumable ? 'Consumable' : 'Passive Gear', item.desc)
-        );
-        slot.addEventListener('mouseleave', () => this.hideTooltip());
+      if (item && hero.faction === this.world.localFaction) {
+        this.attachAdaptiveTooltip(slot, () => [
+          `${item.name} (Numpad ${keys[i]})`,
+          item.consumable ? 'Consumable' : 'Passive Gear',
+          item.desc,
+        ]);
         slot.addEventListener('click', () => {
+          this.hideTooltip();
           this.world.useHeroItem(hero, i);
           this.markDirty();
         });
@@ -922,8 +1036,7 @@ export class HUDController {
         ${s.cooldown > 0 ? `<div class="cmd-cd">${s.cooldown}</div>` : ''}
       `;
 
-      btn.addEventListener('mouseenter', () => this.showTooltip(s.tooltipTitle, s.costs, s.desc));
-      btn.addEventListener('mouseleave', () => this.hideTooltip());
+      this.attachAdaptiveTooltip(btn, () => [s.tooltipTitle, s.costs, s.desc]);
       btn.addEventListener('click', () => {
         if (s.action) s.action();
         this.hideTooltip();

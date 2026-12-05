@@ -14,7 +14,9 @@ function makeCanvasTexture(size, drawFn, repeatX = 1, repeatY = 1, isColor = tru
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(repeatX, repeatY);
   if (isColor) tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 8;
+  tex.anisotropy = 16;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
   tex.needsUpdate = true;
   return tex;
 }
@@ -807,6 +809,48 @@ export function getTextures() {
     ctx.fillStyle = hem;
     ctx.fillRect(0, 0, s, s);
   }, 1, 1, true);
+
+  // Crisp Tactical Warcraft-Style Selection Ring Texture (glowing outer band + inner aura + 4 cardinal ticks)
+  cache.selectionRing = makeCanvasTexture(256, (ctx, s) => {
+    ctx.clearRect(0, 0, s, s);
+    const c = s * 0.5;
+    const aura = ctx.createRadialGradient(c, c, s * 0.24, c, c, s * 0.49);
+    aura.addColorStop(0, 'rgba(255,255,255,0.0)');
+    aura.addColorStop(0.68, 'rgba(255,255,255,0.14)');
+    aura.addColorStop(0.88, 'rgba(255,255,255,0.42)');
+    aura.addColorStop(0.95, 'rgba(255,255,255,0.95)');
+    aura.addColorStop(1, 'rgba(255,255,255,0.0)');
+    ctx.fillStyle = aura;
+    ctx.beginPath();
+    ctx.arc(c, c, s * 0.49, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = 'rgba(255,255,255,0.98)';
+    ctx.lineWidth = 7;
+    ctx.beginPath();
+    ctx.arc(c, c, s * 0.445, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(255,255,255,0.45)';
+    ctx.lineWidth = 2.5;
+    ctx.setLineDash([16, 10]);
+    ctx.beginPath();
+    ctx.arc(c, c, s * 0.39, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // 4 crisp cardinal ticks
+    ctx.fillStyle = '#ffffff';
+    for (let i = 0; i < 4; i++) {
+      ctx.save();
+      ctx.translate(c, c);
+      ctx.rotate((i * Math.PI) / 2);
+      ctx.fillRect(-3, -s * 0.475, 6, 13);
+      ctx.restore();
+    }
+  }, 1, 1, false);
+  cache.selectionRing.wrapS = THREE.ClampToEdgeWrapping;
+  cache.selectionRing.wrapT = THREE.ClampToEdgeWrapping;
 
   cache.ready = true;
   return cache;

@@ -2,9 +2,16 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="theme-color" content="#0d1117" />
   <title>BumCraft — Real-Time Strategy</title>
-  <link rel="stylesheet" href="./styles.css?v=11" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@700;800;900&family=Inter:wght@500;600;700;800;900&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./styles.css?v=14" />
   <script type="importmap">
     {
       "imports": {
@@ -69,6 +76,16 @@
     </button>
   </aside>
 
+  <!-- Touch-Only Quick Bar (Hidden on PC; shown automatically on Phones & Tablets) -->
+  <div id="touch-quick-bar" aria-label="Touch Quick Controls">
+    <button id="btn-touch-box" class="touch-pill" type="button" title="Toggle Drag-Box Selection">⬚ Box</button>
+    <button id="btn-touch-army" class="touch-pill" type="button" title="Select Combat Crew (Double-tap to center)">⚔️ Crew</button>
+    <button id="btn-touch-hq" class="touch-pill" type="button" title="Select 7-Eleven HQ">🏪 HQ</button>
+    <button id="btn-touch-rotate" class="touch-pill hidden" type="button" title="Rotate Building / Fence">↻ Rotate</button>
+    <button id="btn-touch-chat" class="touch-pill icon-pill" type="button" title="In-Game Chat">💬</button>
+    <button id="btn-touch-cancel" class="touch-pill icon-pill hidden" type="button" title="Cancel / Deselect">✕</button>
+  </div>
+
   <!-- Floating Alert / Status Feed -->
   <div id="alert-feed"></div>
 
@@ -77,6 +94,8 @@
   <div id="chat-input-wrap" class="hidden">
     <span class="chat-prompt">ALL:</span>
     <input id="chat-input" type="text" maxlength="160" placeholder="Type message and press Enter (Esc to cancel)..." autocomplete="off" />
+    <button id="btn-chat-send" class="chat-action-btn" type="button">Send</button>
+    <button id="btn-chat-close" class="chat-action-btn close" type="button" aria-label="Close chat">✕</button>
   </div>
 
   <!-- Control Groups Strip -->
@@ -165,6 +184,14 @@
             <li><b>Space</b>: Jump to last alert</li>
             <li><b>Alt (hold)</b>: Show all health bars</li>
           </ul>
+          <h3>Phone &amp; Tablet Touch</h3>
+          <ul>
+            <li><b>1-Finger Drag / 2-Finger Pinch</b>: Pan &amp; zoom camera</li>
+            <li><b>Tap Unit / Building</b>: Select (double-tap selects same type)</li>
+            <li><b>Tap Ground / Enemy / Dumpster</b>: Smart Move, Attack, or Gather</li>
+            <li><b>⬚ Box / Hold &amp; Drag</b>: Marquee multi-unit selection</li>
+            <li><b>Hold Button</b>: Inspect cost &amp; ability tooltip</li>
+          </ul>
         </div>
         <div>
           <h3>Unit & Hero Orders</h3>
@@ -214,49 +241,68 @@
     </div>
   </div>
 
-  <!-- Integrated Translucent BumCraft Lobby (Vivid Artwork Framing & Shining Through Frosted Glass) -->
+  <!-- Studio-Grade BumCraft Title & Match Lobby -->
   <div id="lobby-modal" class="modal lobby-backdrop hidden">
     <div id="lobby-bg-a" class="lobby-bg-layer active"></div>
     <div id="lobby-bg-b" class="lobby-bg-layer"></div>
     <div class="lobby-vignette"></div>
 
     <div class="lobby-shell">
+      <div class="lobby-top-accent"></div>
       <div class="lobby-header">
         <div class="lobby-title-block">
+          <div class="lobby-eyebrow">REAL-TIME URBAN STRATEGY</div>
           <h1 class="lobby-wordmark">BUMCRAFT</h1>
           <div id="lobby-status-line" class="lobby-sub"></div>
         </div>
         <div class="lobby-header-actions">
           <div id="lobby-online-controls" class="lobby-online-controls">
             <span id="lobby-player-count" class="lobby-code-badge">1 / 4 Players</span>
-            <button id="btn-copy-invite" class="lobby-glass-btn accent">Copy Game Link</button>
+            <button id="btn-copy-invite" class="lobby-glass-btn accent" type="button">
+              <svg class="lobby-svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+              <span id="copy-invite-label">Invite Link</span>
+            </button>
           </div>
-          <button id="btn-lobby-music" class="lobby-glass-btn icon-only" title="Toggle 8-Bit Lobby Song">🎵</button>
-          <button id="btn-leave-lobby" class="lobby-glass-btn icon-only" title="Close">✕</button>
+          <button id="btn-lobby-music" class="lobby-glass-btn icon-only" type="button" title="Toggle Lobby Soundtrack" aria-label="Toggle Lobby Soundtrack">
+            <svg id="icon-music-on" class="lobby-svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+            <svg id="icon-music-off" class="lobby-svg-icon hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>
+          </button>
+          <button id="btn-leave-lobby" class="lobby-glass-btn icon-only hidden" type="button" title="Resume Match" aria-label="Resume Match">
+            <svg class="lobby-svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          </button>
         </div>
       </div>
 
       <!-- Mode Switcher -->
       <div class="lobby-mode-tabs">
-        <button id="tab-lobby-online" class="lobby-mode-tab active" data-mode="online">Multiplayer</button>
-        <button id="tab-lobby-ai" class="lobby-mode-tab" data-mode="ai">Play vs AI</button>
+        <button id="tab-lobby-online" class="lobby-mode-tab active" data-mode="online" type="button">Multiplayer Lobby</button>
+        <button id="tab-lobby-ai" class="lobby-mode-tab" data-mode="ai" type="button">Skirmish vs AI</button>
       </div>
 
       <!-- Map Selector (crossfades full-bleed background!) -->
-      <div class="lobby-section-label">Location</div>
+      <div class="lobby-section-label">Battleground</div>
       <div id="lobby-map-pills" class="lobby-pills-row">
-        <button class="lobby-map-pill selected" data-map="monrovia">Skid Row</button>
-        <button class="lobby-map-pill" data-map="san_francisco">Tenderloin</button>
-        <button class="lobby-map-pill" data-map="pasadena">El Monte</button>
+        <button class="lobby-map-pill selected" data-map="monrovia" type="button">
+          <span class="map-pill-title">Skid Row</span>
+          <span class="map-pill-sub">Downtown LA</span>
+        </button>
+        <button class="lobby-map-pill" data-map="san_francisco" type="button">
+          <span class="map-pill-title">Tenderloin</span>
+          <span class="map-pill-sub">San Francisco</span>
+        </button>
+        <button class="lobby-map-pill" data-map="pasadena" type="button">
+          <span class="map-pill-title">El Monte</span>
+          <span class="map-pill-sub">Valley Blvd</span>
+        </button>
       </div>
 
       <!-- Play vs AI Controls + Escalating Moleman & Warthog Aggression Showcase -->
       <div id="lobby-ai-diff-wrap" class="hidden">
-        <div class="lobby-section-label">AI Difficulty</div>
+        <div class="lobby-section-label">Opponent Intensity</div>
         <div id="lobby-diff-pills" class="lobby-pills-row">
-          <button class="lobby-diff-pill" data-diff="easy">Easy</button>
-          <button class="lobby-diff-pill selected" data-diff="normal">Normal</button>
-          <button class="lobby-diff-pill" data-diff="hard">Hard</button>
+          <button class="lobby-diff-pill" data-diff="easy" type="button">Easy</button>
+          <button class="lobby-diff-pill selected" data-diff="normal" type="button">Normal</button>
+          <button class="lobby-diff-pill" data-diff="hard" type="button">Hard</button>
         </div>
         <div id="lobby-ai-showcase" class="lobby-ai-showcase diff-normal">
           <img id="lobby-ai-img" src="./assets/ai-normal.jpg" alt="AI Difficulty" />
@@ -270,24 +316,24 @@
 
       <!-- Live 4-Player Roster + Press-Enter Chat -->
       <div id="lobby-online-body">
-        <div class="lobby-section-label">Players</div>
+        <div class="lobby-section-label">Match Roster</div>
         <div id="lobby-players-roster" class="lobby-players-grid"></div>
 
         <div id="lobby-chat-section">
-          <div class="lobby-section-label">Chat <span class="lobby-hint">· Press Enter</span></div>
+          <div class="lobby-section-label">Lobby Chat <span class="lobby-hint">· Press Enter</span></div>
           <div class="lobby-chat-box">
             <div id="lobby-chat-log" class="lobby-chat-log"></div>
             <div class="lobby-chat-input-row">
-              <input id="lobby-chat-input" type="text" maxlength="160" placeholder="Press Enter to chat..." autocomplete="off" />
-              <button id="btn-lobby-send" class="lobby-glass-btn">Send</button>
+              <input id="lobby-chat-input" type="text" maxlength="160" placeholder="Send a message..." autocomplete="off" />
+              <button id="btn-lobby-send" class="lobby-glass-btn send-btn" type="button">Send</button>
             </div>
           </div>
         </div>
       </div>
 
       <div class="lobby-footer">
-        <button id="btn-lobby-ready" class="lobby-ready-btn">READY</button>
-        <button id="btn-lobby-start" class="lobby-start-btn" disabled>START GAME</button>
+        <button id="btn-lobby-ready" class="lobby-ready-btn" type="button">READY UP</button>
+        <button id="btn-lobby-start" class="lobby-start-btn" type="button" disabled>LAUNCH MATCH</button>
       </div>
     </div>
   </div>
@@ -302,6 +348,6 @@
     </div>
   </div>
 
-  <script type="module" src="./src/main.js?v=9"></script>
+  <script type="module" src="./src/main.js?v=12"></script>
 </body>
 </html>

@@ -19,10 +19,10 @@ export class TerrainSystem {
     this.fogRawCtx = this.fogRawCanvas.getContext('2d');
     this.fogImageData = this.fogRawCtx.createImageData(this.fogGridSize, this.fogGridSize);
 
-    // Display fog canvas with silky Gaussian blur for smooth Warcraft III Fog of War edges
+    // Display fog canvas with silky high-resolution Gaussian blur for smooth Warcraft III Fog of War edges
     this.fogCanvas = document.createElement('canvas');
-    this.fogCanvas.width = 256;
-    this.fogCanvas.height = 256;
+    this.fogCanvas.width = 512;
+    this.fogCanvas.height = 512;
     this.fogCtx = this.fogCanvas.getContext('2d');
     this.fogTexture = new THREE.CanvasTexture(this.fogCanvas);
     this.fogTexture.minFilter = THREE.LinearFilter;
@@ -135,18 +135,11 @@ export class TerrainSystem {
         b = THREE.MathUtils.lerp(b, dirtColor[2], t);
       }
 
-      // Clean straight city streets + subtle sidewalks (distinct feel per city, zero diagonal runway!)
+      // Clean straight city streets + subtle sidewalks (crisp 3D curbs & road dashes added below — zero jagged vertex stripes!)
       if (this.isRoad(x, z) && y > this.mapConfig.waterLevel + 0.1) {
-        r = roadColor[0] + (n2 - 0.5) * 0.02;
-        g = roadColor[1] + (n2 - 0.5) * 0.02;
-        b = roadColor[2] + (n2 - 0.5) * 0.02;
-        const onCenterH = Math.abs(z) < 0.28 && Math.abs(x) > 5.5 && Math.floor(x / 4) % 2 === 0;
-        const onCenterV = Math.abs(x) < 0.28 && Math.abs(z) > 5.5 && Math.floor(z / 4) % 2 === 0;
-        if (onCenterH || onCenterV) {
-          r = 0.88;
-          g = 0.72;
-          b = 0.18;
-        }
+        r = roadColor[0] + (n2 - 0.5) * 0.018;
+        g = roadColor[1] + (n2 - 0.5) * 0.018;
+        b = roadColor[2] + (n2 - 0.5) * 0.018;
       } else if (this.isSidewalk(x, z) && y > this.mapConfig.waterLevel + 0.15) {
         r = Math.min(1, grassColor[0] + 0.1);
         g = Math.min(1, grassColor[1] + 0.1);
@@ -186,8 +179,14 @@ export class TerrainSystem {
     this.groundMesh.name = 'terrain';
     this.group.add(this.groundMesh);
 
-    // Crisp Painted White Zebra Crosswalks at Central Intersection!
-    const stripeMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.75 });
+    // Crisp Painted White Zebra Crosswalks at Central Intersection (polygonOffset eliminates z-fighting)!
+    const stripeMat = new THREE.MeshStandardMaterial({
+      color: 0xf1f5f9,
+      roughness: 0.75,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
     const cwGeo = new THREE.PlaneGeometry(0.65, 2.2);
     cwGeo.rotateX(-Math.PI / 2);
     const addCrosswalk = (cx, cz, horiz) => {
@@ -207,6 +206,80 @@ export class TerrainSystem {
     addCrosswalk(-6.2, 0, true);
     addCrosswalk(0, 6.2, false);
     addCrosswalk(0, -6.2, false);
+
+    // Crisp 3D Raised Concrete Sidewalk Curbs, Painted Yellow Road Dashes & Cast-Iron Manhole Covers!
+    const curbMat = new THREE.MeshStandardMaterial({
+      color: 0xa39e95,
+      map: tex.cobble,
+      bumpMap: tex.cobbleBump,
+      bumpScale: 0.08,
+      roughness: 0.86,
+    });
+    const yellowDashMat = new THREE.MeshStandardMaterial({
+      color: 0xf5b82e,
+      roughness: 0.65,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+    const dashGeoH = new THREE.PlaneGeometry(2.4, 0.22);
+    dashGeoH.rotateX(-Math.PI / 2);
+    const dashGeoV = new THREE.PlaneGeometry(0.22, 2.4);
+    dashGeoV.rotateX(-Math.PI / 2);
+
+    for (let d = -62; d <= 62; d += 5.2) {
+      if (Math.abs(d) < 8.5) continue;
+      const yh = this.getHeight(d, 0);
+      if (yh > this.mapConfig.waterLevel + 0.15) {
+        const dh = new THREE.Mesh(dashGeoH, yellowDashMat);
+        dh.position.set(d, yh + 0.055, 0);
+        dh.receiveShadow = true;
+        this.group.add(dh);
+      }
+      const yv = this.getHeight(0, d);
+      if (yv > this.mapConfig.waterLevel + 0.15) {
+        const dv = new THREE.Mesh(dashGeoV, yellowDashMat);
+        dv.position.set(0, yv + 0.055, d);
+        dv.receiveShadow = true;
+        this.group.add(dv);
+      }
+    }
+
+    // Raised curb segments flanking the cross-streets (skipping intersection & base entrances cleanly)
+    const curbSegH = new THREE.BoxGeometry(7.6, 0.12, 0.28);
+    const curbSegV = new THREE.BoxGeometry(0.28, 0.12, 7.6);
+    for (let s = -62; s <= 62; s += 8) {
+      if (Math.abs(s) < 9.5) continue;
+      for (const offset of [-4.25, 4.25]) {
+        const yh = this.getHeight(s, offset);
+        if (yh > this.mapConfig.waterLevel + 0.2) {
+          const ch = new THREE.Mesh(curbSegH, curbMat);
+          ch.position.set(s, yh + 0.05, offset);
+          ch.receiveShadow = ch.castShadow = true;
+          this.group.add(ch);
+        }
+        const yv = this.getHeight(offset, s);
+        if (yv > this.mapConfig.waterLevel + 0.2) {
+          const cv = new THREE.Mesh(curbSegV, curbMat);
+          cv.position.set(offset, yv + 0.05, s);
+          cv.receiveShadow = cv.castShadow = true;
+          this.group.add(cv);
+        }
+      }
+    }
+
+    // Cast-iron street manhole covers at key avenue points
+    const manholeMat = new THREE.MeshStandardMaterial({ color: 0x3b4048, metalness: 0.78, roughness: 0.42 });
+    const manholeGeo = new THREE.CylinderGeometry(0.68, 0.68, 0.05, 14);
+    [[0, 0], [-22, 0], [22, 0], [0, -22], [0, 22]].forEach(([mx, mz]) => {
+      const my = this.getHeight(mx, mz);
+      if (my > this.mapConfig.waterLevel + 0.2) {
+        const mh = new THREE.Mesh(manholeGeo, manholeMat);
+        mh.position.set(mx, my + 0.035, mz);
+        mh.receiveShadow = true;
+        this.group.add(mh);
+      }
+    });
   }
 
   buildWaterAndLandmarks() {
@@ -1080,9 +1153,9 @@ export class TerrainSystem {
       data[idx + 3] = s === 2 ? 0 : s === 1 ? 124 : 236;
     }
     this.fogRawCtx.putImageData(this.fogImageData, 0, 0);
-    this.fogCtx.clearRect(0, 0, 256, 256);
-    this.fogCtx.filter = 'blur(3.5px)';
-    this.fogCtx.drawImage(this.fogRawCanvas, 0, 0, 256, 256);
+    this.fogCtx.clearRect(0, 0, 512, 512);
+    this.fogCtx.filter = 'blur(6.5px)';
+    this.fogCtx.drawImage(this.fogRawCanvas, 0, 0, 512, 512);
     this.fogCtx.filter = 'none';
     this.fogTexture.needsUpdate = true;
   }

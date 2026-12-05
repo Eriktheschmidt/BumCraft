@@ -25,6 +25,7 @@ export class RTSCamera {
     this.mouseY = 0.5;
     this.mouseClientY = 300;
     this.mouseInWindow = false;
+    this.touchActive = false;
     this.middleDragging = false;
     this.lastMidX = 0;
     this.lastMidY = 0;
@@ -62,6 +63,19 @@ export class RTSCamera {
     );
   }
 
+  panByScreenDelta(dx, dy) {
+    const scale = this.zoom * 0.00175;
+    this.focusOn(this.desiredTarget.x - dx * scale, this.desiredTarget.z - dy * scale);
+  }
+
+  pinchZoom(distanceRatio) {
+    if (!distanceRatio || !Number.isFinite(distanceRatio) || distanceRatio <= 0) return;
+    this.desiredZoom = Math.max(
+      this.minZoom,
+      Math.min(this.maxZoom, this.desiredZoom / distanceRatio)
+    );
+  }
+
   update(dt, terrainHeightFn) {
     let dx = 0;
     let dz = 0;
@@ -71,10 +85,10 @@ export class RTSCamera {
     if (this.keys.ArrowUp) dz -= 1;
     if (this.keys.ArrowDown) dz += 1;
 
-    // Smooth progressive edge-panning — pauses cleanly when hovering over top bar or bottom HUD!
+    // Smooth progressive edge-panning — pauses cleanly when hovering over top bar, bottom HUD, or using touch!
     const overTopBar = this.mouseClientY < 42;
     const overBottomHud = this.mouseClientY > window.innerHeight - 196;
-    if (this.edgePanEnabled && this.mouseInWindow && !this.middleDragging && !overTopBar && !overBottomHud) {
+    if (this.edgePanEnabled && !this.touchActive && this.mouseInWindow && !this.middleDragging && !overTopBar && !overBottomHud) {
       const margin = 0.028;
       if (this.mouseX < margin) dx -= (margin - this.mouseX) / margin;
       else if (this.mouseX > 1 - margin) dx += (this.mouseX - (1 - margin)) / margin;

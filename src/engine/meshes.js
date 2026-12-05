@@ -66,45 +66,145 @@ function addGroundShadow(root, radius) {
     map: getTextures().shadowBlob,
     transparent: true,
     depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
   });
   const m = new THREE.Mesh(geo, mat);
-  m.position.y = 0.05;
+  m.position.y = 0.03;
+  m.renderOrder = 1;
   root.add(m);
+  root.userData.groundShadow = m;
 }
 
-// Helper: articulated pair of legs with boots for lively walk stride animation!
+// Helper: 2-segment articulated hip + bending knee + sculpted boot (exact y=0.000 ground contact — zero sinking!)
 function makeLegs(pantsMat, bootMat, height = 0.62, spacing = 0.15, radius = 0.11) {
-  const leftLeg = new THREE.Group();
-  leftLeg.position.set(-spacing, height, 0);
-  const lPants = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius * 0.9, height * 0.78, 7), pantsMat);
-  lPants.position.y = -height * 0.39;
-  const lBoot = new THREE.Mesh(new THREE.BoxGeometry(radius * 2.1, height * 0.26, radius * 2.7), bootMat);
-  lBoot.position.set(0, -height * 0.87, radius * 0.35);
-  leftLeg.add(lPants, lBoot);
+  const thighLen = height * 0.45;
+  const shinLen = height * 0.41;
+  const soleMat = stdMat(0x0b0d10, 0.85, 0.1);
 
-  const rightLeg = new THREE.Group();
-  rightLeg.position.set(spacing, height, 0);
-  const rPants = lPants.clone();
-  const rBoot = lBoot.clone();
-  rightLeg.add(rPants, rBoot);
+  const buildOneLeg = (xPos) => {
+    const hip = new THREE.Group();
+    hip.position.set(xPos, height, 0);
 
+    const thigh = new THREE.Mesh(
+      new THREE.CylinderGeometry(radius * 1.06, radius * 0.94, thighLen, 9),
+      pantsMat
+    );
+    thigh.position.y = -thighLen * 0.5;
+
+    const kneeJoint = new THREE.Mesh(new THREE.SphereGeometry(radius * 0.92, 8, 8), pantsMat);
+    kneeJoint.position.y = -thighLen;
+
+    const shinPivot = new THREE.Group();
+    shinPivot.position.y = -thighLen;
+
+    const shin = new THREE.Mesh(
+      new THREE.CylinderGeometry(radius * 0.92, radius * 0.82, shinLen, 9),
+      pantsMat
+    );
+    shin.position.y = -shinLen * 0.5;
+
+    const bootAnkle = new THREE.Mesh(
+      new THREE.CylinderGeometry(radius * 0.98, radius * 1.08, height * 0.16, 9),
+      bootMat
+    );
+    bootAnkle.position.set(0, -shinLen - height * 0.02, 0.01);
+
+    const bootFoot = new THREE.Mesh(
+      new THREE.BoxGeometry(radius * 2.15, height * 0.16, radius * 2.85),
+      bootMat
+    );
+    bootFoot.position.set(0, -shinLen - height * 0.06, radius * 0.42);
+
+    const bootToe = new THREE.Mesh(
+      new THREE.SphereGeometry(radius * 1.02, 8, 7),
+      bootMat
+    );
+    bootToe.scale.set(1.0, 0.58, 1.15);
+    bootToe.position.set(0, -shinLen - height * 0.075, radius * 1.48);
+
+    // Bottom of sole sits at -(0.45 + 0.41 + 0.11 + 0.03)*height = -1.00*height -> exact y=0.000!
+    const bootSole = new THREE.Mesh(
+      new THREE.BoxGeometry(radius * 2.28, height * 0.06, radius * 3.05),
+      soleMat
+    );
+    bootSole.position.set(0, -shinLen - height * 0.11, radius * 0.46);
+
+    shinPivot.add(shin, bootAnkle, bootFoot, bootToe, bootSole);
+    hip.add(thigh, kneeJoint, shinPivot);
+    hip.userData.shin = shinPivot;
+    return hip;
+  };
+
+  const leftLeg = buildOneLeg(-spacing);
+  const rightLeg = buildOneLeg(spacing);
   return { leftLeg, rightLeg };
 }
 
+// Helper: Expressive sculpted character face (eyes + specular catchlights + brows + nose + ears)
+function addCharacterFace(headGroup, r = 0.28, opts = {}) {
+  const skin = opts.skinMat || stdMat(0xeab68c, 0.68, 0.04);
+  const browMat = stdMat(opts.browHex ?? 0x2b2118, 0.85);
+  const eyeMat = stdMat(0x11151c, 0.18, 0.15);
+  const glintMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+
+  // Sculpted ears
+  [-1, 1].forEach((side) => {
+    const ear = new THREE.Mesh(new THREE.SphereGeometry(r * 0.22, 7, 7), skin);
+    ear.scale.set(0.48, 0.85, 0.62);
+    ear.position.set(side * r * 0.96, -r * 0.02, -r * 0.04);
+    headGroup.add(ear);
+  });
+
+  // Sculpted nose bridge
+  const nose = new THREE.Mesh(new THREE.ConeGeometry(r * 0.17, r * 0.34, 6), skin);
+  nose.rotation.x = Math.PI * 0.48;
+  nose.position.set(0, -r * 0.04, r * 1.02);
+  headGroup.add(nose);
+
+  if (!opts.noEyes) {
+    [-1, 1].forEach((side) => {
+      const ex = side * r * 0.34;
+      const eye = new THREE.Mesh(new THREE.SphereGeometry(r * 0.125, 8, 8), eyeMat);
+      eye.scale.set(0.95, 1.12, 0.65);
+      eye.position.set(ex, r * 0.1, r * 0.91);
+
+      const glint = new THREE.Mesh(new THREE.SphereGeometry(r * 0.048, 6, 6), glintMat);
+      glint.position.set(ex + side * r * 0.03, r * 0.14, r * 0.98);
+
+      const brow = new THREE.Mesh(new THREE.BoxGeometry(r * 0.34, r * 0.085, r * 0.1), browMat);
+      brow.position.set(ex, r * 0.27, r * 0.92);
+      brow.rotation.z = side * (opts.stern ? 0.18 : 0.07);
+      headGroup.add(eye, glint, brow);
+    });
+  }
+}
+
 export function createSelectionRing(radius, colorHex = 0x3dff7a) {
-  const geo = new THREE.RingGeometry(radius * 0.84, radius * 1.12, 32);
+  // Pivot group aligns cleanly to terrain slope normal, while inner disc spins flat in XZ around local Y!
+  const pivot = new THREE.Group();
+  pivot.position.y = 0.09;
+  pivot.visible = false;
+
+  const size = radius * 2.45;
+  const geo = new THREE.PlaneGeometry(size, size);
   geo.rotateX(-Math.PI / 2);
   const mat = new THREE.MeshBasicMaterial({
     color: colorHex,
-    side: THREE.DoubleSide,
+    map: getTextures().selectionRing,
     transparent: true,
-    opacity: 0.92,
+    opacity: 0.95,
     depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -4,
+    polygonOffsetUnits: -4,
   });
-  const mesh = new THREE.Mesh(geo, mat);
-  mesh.position.y = 0.14;
-  mesh.visible = false;
-  return mesh;
+  const disc = new THREE.Mesh(geo, mat);
+  disc.renderOrder = 3;
+  pivot.add(disc);
+  pivot.userData.disc = disc;
+  return pivot;
 }
 
 export function createUnitMesh(unitType, factionOverride = null, localFaction = 'PLAYER') {
@@ -333,6 +433,7 @@ export function createUnitMesh(unitType, factionOverride = null, localFaction = 
     );
     cigSmoke.position.set(0.02, 0.12, 0.26);
     cigGroup.add(cigFilter, cigPaper, cigEmber, cigSmoke);
+    root.userData.cigEmber = cigEmber;
 
     headPivot.add(head, beardUpper, beardLower, mustache, browL, browR, cigGroup);
 
@@ -451,10 +552,13 @@ export function createUnitMesh(unitType, factionOverride = null, localFaction = 
     backBoard.rotation.y = Math.PI;
     const trim = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.15, 0.68), teamMat);
     trim.position.y = 1.54;
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.27, 10, 10), skinMat);
-    head.position.y = 1.8;
+    headPivot = new THREE.Group();
+    headPivot.position.y = 1.8;
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.27, 12, 12), skinMat);
+    addCharacterFace(headPivot, 0.27, { skinMat, browHex: 0x4b3b2c });
     const foilHat = new THREE.Mesh(new THREE.ConeGeometry(0.34, 0.62, 6), foilMat);
-    foilHat.position.y = 2.26;
+    foilHat.position.y = 0.46;
+    headPivot.add(head, foilHat);
 
     weaponPivot.position.set(0.52, 1.18, 0.16);
     const signStick = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.042, 1.52, 7), woodMat);
@@ -469,8 +573,10 @@ export function createUnitMesh(unitType, factionOverride = null, localFaction = 
     );
     orbRing.position.y = 0.84;
     weaponPivot.add(signStick, orb, orbRing);
+    root.userData.prophetOrb = orb;
+    root.userData.prophetRing = orbRing;
 
-    body.add(leftLeg, rightLeg, frontBoard, backBoard, trim, head, foilHat, weaponPivot);
+    body.add(leftLeg, rightLeg, frontBoard, backBoard, trim, headPivot, weaponPivot);
   } else if (unitType.id === 'alley_medic') {
     // SOCIAL WORKER: city outreach blazer/vest, ID badge lanyard, clipboard in left hand, Narcan & Band-Aid med-pack!
     const blazerMat = stdMat(0x1e3a5f, 0.7);
@@ -500,6 +606,7 @@ export function createUnitMesh(unitType, factionOverride = null, localFaction = 
     headPivot = new THREE.Group();
     headPivot.position.y = 1.74;
     const head = new THREE.Mesh(new THREE.SphereGeometry(0.27, 12, 12), skinMat);
+    addCharacterFace(headPivot, 0.27, { skinMat, browHex: 0x3f2a1d });
     const hair = new THREE.Mesh(new THREE.SphereGeometry(0.29, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.58), stdMat(0x3f2a1d, 0.8));
     hair.position.y = 0.04;
     const glasses = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.1, 0.08), darkMat);
@@ -578,27 +685,35 @@ export function createUnitMesh(unitType, factionOverride = null, localFaction = 
     const belt = new THREE.Mesh(new THREE.CylinderGeometry(0.37, 0.37, 0.12, 12), stdMat(0x1b1d22, 0.55));
     belt.position.y = 0.86;
 
-    // Articulated Left Arm
+    // Articulated Left Arm with rounded shoulder cap & sculpted forearm
     leftArm = new THREE.Group();
-    leftArm.position.set(-0.5, 1.56, 0.05);
-    const lArmMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.095, 0.64, 8), sleeveMat);
+    leftArm.position.set(-0.5, 1.58, 0.04);
+    const lShoulder = new THREE.Mesh(new THREE.SphereGeometry(0.135, 9, 9), sleeveMat);
+    const lArmMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.095, 0.62, 9), sleeveMat);
     lArmMesh.position.y = -0.3;
-    const lHand = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 8), handMat);
+    const lHand = new THREE.Mesh(new THREE.SphereGeometry(0.112, 9, 9), handMat);
     lHand.position.y = -0.62;
-    leftArm.add(lArmMesh, lHand);
+    leftArm.add(lShoulder, lArmMesh, lHand);
 
     headPivot = new THREE.Group();
     headPivot.position.y = 2.02;
     const head = new THREE.Mesh(new THREE.SphereGeometry(0.31, 14, 14), skinMat);
+    addCharacterFace(headPivot, 0.31, {
+      skinMat,
+      noEyes: unitType.id === 'tyler_pitterle',
+      stern: unitType.id === 'rival_boss' || unitType.id === 'jason_schmidt',
+    });
     headPivot.add(head);
 
-    // Articulated Right Arm / Weapon Pivot
-    weaponPivot.position.set(0.54, 1.56, 0.1);
-    const rArmMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.095, 0.62, 8), sleeveMat);
+    // Articulated Right Arm / Weapon Pivot with rounded shoulder cap
+    weaponPivot.position.set(0.54, 1.58, 0.08);
+    const rShoulder = new THREE.Mesh(new THREE.SphereGeometry(0.135, 9, 9), sleeveMat);
+    rShoulder.position.set(-0.04, 0, 0);
+    const rArmMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.095, 0.6, 9), sleeveMat);
     rArmMesh.position.set(-0.04, -0.26, 0);
-    const rHand = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 8), handMat);
+    const rHand = new THREE.Mesh(new THREE.SphereGeometry(0.112, 9, 9), handMat);
     rHand.position.set(-0.04, -0.58, 0);
-    weaponPivot.add(rArmMesh, rHand);
+    weaponPivot.add(rShoulder, rArmMesh, rHand);
 
     if (unitType.id === 'jason_schmidt') {
       // === JASON SCHMIDT — DRUNK AIRCRAFT MECHANIC ===
@@ -929,6 +1044,7 @@ export function createUnitMesh(unitType, factionOverride = null, localFaction = 
       headPivot = new THREE.Group();
       headPivot.position.set(0, 1.78, isBeggar ? 0 : 0.08);
       const head = new THREE.Mesh(new THREE.SphereGeometry(0.27, 12, 12), skinMat);
+      addCharacterFace(headPivot, 0.27, { skinMat, stern: !isBeggar });
       headPivot.add(head);
 
       weaponPivot.position.set(0.44, 1.38, 0.08);
@@ -966,47 +1082,72 @@ export function createUnitMesh(unitType, factionOverride = null, localFaction = 
       torsoPivot = torso;
       body.add(leftLeg, rightLeg, torso, leftArm, headPivot, weaponPivot);
     } else if (unitType.id === 'stray_hound') {
-      // Fierce 4-legged Alley Hound with glowing amber eyes, pointy ears, spiked collar & tail!
-      const furMat = stdMat(0x524438, 0.88);
+      // Fierce articulated 4-legged Alley Hound with galloping front/hind legs, snapping head & wagging tail!
+      const furMat = stdMat(0x524438, 0.86);
       const torso = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.48, 1.24), furMat);
       torso.position.y = 0.68;
-      // 4 legs
-      [
-        [-0.22, 0.42], [0.22, 0.42],
-        [-0.22, -0.42], [0.22, -0.42],
-      ].forEach(([lx, lz]) => {
-        const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.07, 0.56, 6), furMat);
-        leg.position.set(lx, 0.28, lz);
-        body.add(leg);
+
+      leftLeg = new THREE.Group();
+      leftLeg.position.set(0, 0.56, 0.42);
+      [-0.22, 0.22].forEach((lx) => {
+        const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.068, 0.56, 7), furMat);
+        leg.position.set(lx, -0.28, 0);
+        const paw = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.1, 0.22), darkMat);
+        paw.position.set(lx, -0.52, 0.05);
+        leftLeg.add(leg, paw);
       });
-      const head = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.38, 0.54), furMat);
-      head.position.set(0, 0.92, 0.7);
-      const snout = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.18, 0.28), darkMat);
-      snout.position.set(0, 0.84, 1.02);
+
+      rightLeg = new THREE.Group();
+      rightLeg.position.set(0, 0.56, -0.42);
+      [-0.22, 0.22].forEach((lx) => {
+        const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.07, 0.56, 7), furMat);
+        leg.position.set(lx, -0.28, 0);
+        const paw = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.1, 0.22), darkMat);
+        paw.position.set(lx, -0.52, 0.05);
+        rightLeg.add(leg, paw);
+      });
+
+      headPivot = new THREE.Group();
+      headPivot.position.set(0, 0.92, 0.64);
+      const head = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.38, 0.52), furMat);
+      head.position.z = 0.08;
+      const snout = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.18, 0.3), darkMat);
+      snout.position.set(0, -0.08, 0.38);
       const eyeMat = stdMat(0xffd44d, 0.1, 0.1, 0xffaa00, 1.8);
       [-0.12, 0.12].forEach((ex) => {
         const ear = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.24, 5), furMat);
-        ear.position.set(ex * 1.4, 1.2, 0.62);
+        ear.position.set(ex * 1.4, 0.28, 0.0);
         const eye = new THREE.Mesh(new THREE.SphereGeometry(0.045, 6, 6), eyeMat);
-        eye.position.set(ex, 0.98, 0.96);
-        body.add(ear, eye);
+        eye.position.set(ex, 0.06, 0.33);
+        headPivot.add(ear, eye);
       });
+      headPivot.add(head, snout);
+
       const collar = new THREE.Mesh(new THREE.TorusGeometry(0.25, 0.055, 6, 12), stdMat(0xdc2626, 0.45));
       collar.position.set(0, 0.82, 0.44);
-      const tail = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.07, 0.5, 6), furMat);
-      tail.position.set(0, 0.88, -0.74);
-      tail.rotation.x = -0.7;
-      body.add(torso, head, snout, collar, tail);
+      const tailPivot = new THREE.Group();
+      tailPivot.position.set(0, 0.78, -0.62);
+      const tail = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.075, 0.52, 6), furMat);
+      tail.position.set(0, 0.16, -0.18);
+      tail.rotation.x = -0.78;
+      tailPivot.add(tail);
+      root.userData.dogTail = tailPivot;
+      torsoPivot = torso;
+      body.add(torso, leftLeg, rightLeg, headPivot, collar, tailPivot);
     } else {
-      // DUMPSTER KING: towering corrugated-metal trash golem with glowing furnace eyes, heavy steel arms & toxic sludge!
+      // DUMPSTER KING: towering corrugated-metal trash golem with hinged chomping lid, glowing furnace eyes & crushing arms!
       const dumpMat = stdMat(0x286648, 0.48, 0.55, 0x000000, 0, tex.corrugated);
       const sludgeMat = stdMat(0x84cc16, 0.2, 0.1, 0x65a30d, 1.5);
       ({ leftLeg, rightLeg } = makeLegs(darkMat, metalMat, 0.68, 0.36, 0.2));
       const bin = new THREE.Mesh(new THREE.BoxGeometry(1.44, 1.42, 1.16), dumpMat);
       bin.position.y = 1.38;
+      const lidPivot = new THREE.Group();
+      lidPivot.position.set(0, 2.09, -0.58);
       const lid = new THREE.Mesh(new THREE.BoxGeometry(1.52, 0.18, 1.24), darkMat);
-      lid.position.set(0, 2.18, -0.06);
-      lid.rotation.x = -0.26;
+      lid.position.set(0, 0.09, 0.58);
+      lidPivot.rotation.x = -0.26;
+      lidPivot.add(lid);
+      root.userData.lidPivot = lidPivot;
       const eyes = new THREE.Mesh(
         new THREE.BoxGeometry(0.72, 0.2, 0.14),
         stdMat(0xffe066, 0.1, 0.1, 0xffaa00, 2.2)
@@ -1015,15 +1156,19 @@ export function createUnitMesh(unitType, factionOverride = null, localFaction = 
       const sludge = new THREE.Mesh(new THREE.DodecahedronGeometry(0.32, 0), sludgeMat);
       sludge.position.set(0.35, 2.02, 0.2);
 
-      // Massive crushing arms!
+      // Massive articulated crushing arms!
+      leftArm = new THREE.Group();
+      leftArm.position.set(-0.92, 1.62, 0.12);
       const lArm = new THREE.Mesh(new THREE.BoxGeometry(0.36, 1.05, 0.38), dumpMat);
-      lArm.position.set(-0.92, 1.32, 0.12);
-      weaponPivot.position.set(0.92, 1.55, 0.12);
+      lArm.position.y = -0.32;
+      leftArm.add(lArm);
+      weaponPivot.position.set(0.92, 1.62, 0.12);
       const rArm = new THREE.Mesh(new THREE.BoxGeometry(0.38, 1.1, 0.4), dumpMat);
-      rArm.position.y = -0.25;
+      rArm.position.y = -0.32;
       weaponPivot.add(rArm);
+      torsoPivot = bin;
 
-      body.add(leftLeg, rightLeg, bin, lid, eyes, sludge, lArm, weaponPivot);
+      body.add(leftLeg, rightLeg, bin, lidPivot, eyes, sludge, leftArm, weaponPivot);
     }
   } else {
     // Workers (Can Collector / Rival Runner) & Back-Alley Punk
@@ -1038,9 +1183,10 @@ export function createUnitMesh(unitType, factionOverride = null, localFaction = 
 
     headPivot = new THREE.Group();
     headPivot.position.y = 1.64;
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.26, 10, 10), skinMat);
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.26, 12, 12), skinMat);
+    addCharacterFace(headPivot, 0.26, { skinMat, stern: !unitType.isWorker });
     const hoodie = new THREE.Mesh(
-      new THREE.SphereGeometry(0.3, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.64),
+      new THREE.SphereGeometry(0.3, 12, 9, 0, Math.PI * 2, 0, Math.PI * 0.64),
       teamMat
     );
     hoodie.position.set(0, 0.04, -0.04);
@@ -1153,6 +1299,8 @@ export function createUnitMesh(unitType, factionOverride = null, localFaction = 
   root.userData.selectionRing = ring;
   root.userData.leftLeg = leftLeg;
   root.userData.rightLeg = rightLeg;
+  root.userData.leftShin = leftLeg?.userData?.shin || null;
+  root.userData.rightShin = rightLeg?.userData?.shin || null;
   root.userData.leftArm = leftArm;
   root.userData.rightArm = rightArm;
   root.userData.headPivot = headPivot;
@@ -1260,13 +1408,13 @@ export function createBuildingMesh(bType, factionOverride = null, localFaction =
       body.add(bar);
     });
 
-    // Neat sidewalk vending machine (left) & recycling drop-off bin (right)
+    // Neat sidewalk vending machine (left) & recycling drop-off bin (right) — flush front glass, zero floating geometry!
     const vending = new THREE.Mesh(new THREE.BoxGeometry(0.82, 1.52, 0.62), martRed);
-    vending.position.set(-2.35, 0.88, s * 0.72);
-    const vendGlow = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.84, 0.08), windowMat);
-    vendGlow.position.set(-2.35, 1.02, s * 1.03);
+    vending.position.set(-2.35, 0.98, s * 0.72);
+    const vendGlow = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.84, 0.06), windowMat);
+    vendGlow.position.set(-2.35, 1.08, s * 0.72 + 0.31);
     const recycleBin = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.96, 0.72), teamMat);
-    recycleBin.position.set(2.35, 0.62, s * 0.72);
+    recycleBin.position.set(2.35, 0.7, s * 0.72);
 
     // Cleanly separated rooftop layout: AC unit on back-left, spinning Slurpee on back-right!
     const acUnit = new THREE.Mesh(new THREE.BoxGeometry(1.25, 0.62, 1.08), frameMat);

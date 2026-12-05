@@ -725,6 +725,7 @@ export class GameWorld {
       const vfxCol = sp.vfxColor ?? 0xffae00;
       hero.mana -= cost;
       hero.spellCooldowns[spellId] = sp.cooldown[lvl - 1];
+      hero.castAnimTimer = 0.62;
       sound.ultimateNova();
       if (this.callbacks.onShake) this.callbacks.onShake(0.65);
       this.spawnRingVFX(hero.x, hero.z, sp.radius, vfxCol, 0.72);
@@ -772,6 +773,7 @@ export class GameWorld {
 
     hero.mana -= cost;
     hero.spellCooldowns[spellId] = sp.cooldown[lvl - 1];
+    hero.castAnimTimer = 0.54;
     sound.spellCast();
 
     const eff = sp.effectType || (spellId === 'rally_mend' ? 'heal' : 'stunBolt');
@@ -976,9 +978,10 @@ export class GameWorld {
         target.kbVz = (target.kbVz || 0) + (dz / d) * kb * (target.type?.isHero ? 0.45 : 1.0);
         target.kbVy = Math.max(target.kbVy || 0, 2.2);
       }
-      // Only units hop subtly on hit — NEVER buildings (fixes buildings levitating off the ground when attacked!)
+      // Units flinch briskly on hit — NEVER buildings (keeps buildings firmly planted on the ground!)
       if (target.kind === 'unit' && target.mesh.userData.body) {
-        target.mesh.userData.body.position.y += 0.14;
+        target.mesh.userData.body.position.y += 0.1;
+        target.flinchTimer = 0.18;
       }
       if (attacker?.faction === 'PLAYER' || target.faction === 'PLAYER') {
         this.spawnFloatingText(
@@ -1940,6 +1943,8 @@ export class GameWorld {
       // Cooldowns & regen
       u.attackTimer = Math.max(0, u.attackTimer - dt);
       u.swingTimer = Math.max(0, u.swingTimer - dt);
+      u.flinchTimer = Math.max(0, (u.flinchTimer || 0) - dt);
+      u.castAnimTimer = Math.max(0, (u.castAnimTimer || 0) - dt);
       u.hasteTimer = Math.max(0, u.hasteTimer - dt);
       if (u.type.isHero || u.maxMana > 0) {
         if (u.type.isHero) {
@@ -2241,13 +2246,21 @@ export class GameWorld {
       // Soft separation between units + blocking by buildings/walls!
       this.applyCollisions(u, dt);
 
-      // Update 3D transform & FULL PROCEDURAL CHARACTER ANIMATION LIBRARY!
-      // States: Stunned Dizzy | Airborne Knockback Flail | Melee/Throw/Cast Attack | Build/Gather Work | Run/Sprint | Idle Breathing + Look-Around
+      // Smooth shortest-arc angular turn interpolation + subtle banking into turns!
       u.y = this.terrain.getHeight(u.x, u.z);
       u.mesh.position.set(u.x, u.y + (u.kbHeight || 0), u.z);
-      u.mesh.rotation.y = u.rotation;
+      if (typeof u.displayRot !== 'number') u.displayRot = u.rotation;
+      let rotDiff = u.rotation - u.displayRot;
+      while (rotDiff > Math.PI) rotDiff -= Math.PI * 2;
+      while (rotDiff < -Math.PI) rotDiff += Math.PI * 2;
+      const turnSmooth = 1 - Math.exp(-16 * dt);
+      u.displayRot += rotDiff * turnSmooth;
+      u.mesh.rotation.y = u.displayRot;
+      const turnBank = moving ? THREE.MathUtils.clamp(-rotDiff * 0.16, -0.14, 0.14) : 0;
 
       const ud = u.mesh.userData;
+      const damp = 1 - Math.exp(-14 * dt);
+      const softDamp = 1 - Math.exp(-9 * dt);
       const tAnim = this.stats.timeElapsed + (u.animPhase || (u.animPhase = Math.random() * 12));
       const isGatheringCans = !moving && u.order?.type === 'gatherGold' && !u.carryType;
       const isGatheringPapers = !moving && u.order?.type === 'gatherLumber' && !u.carryType;
@@ -2403,108 +2416,250 @@ export class GameWorld {
           if (ud.wheels && ud.wheels.length) {
             for (let wi = 0; wi < ud.wheels.length; wi++) ud.wheels[wi].rotation.x += dt * 24;
           }
+        } else if (u.typeId === 'stray_hound') {
+          // Articulated 4-Legged Alley Hound Gallop: front/hind counter-bound, spine flex & tail stream!
+          u.animTime += dt * 15.5;
+          const g = Math.sin(u.animTime);
+          ud.body.position.y = Math.max(0, g) * 0.14;
+          ud.body.rotation.x = -g * 0.14;
+          ud.body.rotation.z = THREE.MathUtils.lerp(ud.body.rotation.z, turnBank, damp);
+          if (ud.leftLeg && ud.rightLeg) {
+            ud.leftLeg.rotation.x = g * 0.72;
+            ud.rightLeg.rotation.x = -g * 0.72;
+          }
+          if (ud.headPivot) {
+            ud.headPivot.rotation.x = g * 0.12;
+            ud.headPivot.rotation.y = 0;
+          }
+          if (ud.dogTail) {
+            ud.dogTail.rotation.y = Math.sin(u.animTime * 1.5) * 0.35;
+          }
         } else {
-        // Lively Run / Sprint Cycle with opposite arm & leg stride, forward lean & occasional dusty boot puff!
-        const sprintBoost = u.hasteTimer > 0 || u.typeId === 'cart_charger' ? 1.38 : 1.0;
-        u.animTime += dt * 12.2 * sprintBoost;
-        const swing = Math.sin(u.animTime);
-        ud.body.position.y = Math.abs(swing) * 0.23;
-        ud.body.rotation.z = u.typeId === 'jason_schmidt' ? swing * 0.2 : swing * 0.065;
-        ud.body.rotation.x = THREE.MathUtils.lerp(ud.body.rotation.x, 0.14 * sprintBoost, 0.2);
-        if (ud.leftLeg && ud.rightLeg) {
-          ud.leftLeg.rotation.x = swing * 0.68;
-          ud.rightLeg.rotation.x = -swing * 0.68;
-        }
-        if (ud.leftArm) {
-          // Wrap both arms forward when hauling a stack of newspapers!
-          ud.leftArm.rotation.x = u.carryType === 'lumber' ? -1.05 : -swing * 0.65;
-          ud.leftArm.rotation.z = u.carryType === 'lumber' ? -0.22 : 0.12;
-        }
-        if (ud.weaponPivot) {
-          ud.weaponPivot.rotation.x = isAttacking
-            ? -Math.sin(u.swingTimer * 22) * 1.65
-            : u.carryType === 'lumber'
-            ? -1.05
-            : swing * 0.5;
-        }
-        if (ud.headPivot) {
-          ud.headPivot.rotation.y = swing * 0.08;
-        }
-        if (ud.cape) {
-          ud.cape.rotation.x = 0.38 + Math.abs(swing) * 0.26;
-        }
-        if (ud.wheels && ud.wheels.length) {
-          for (let wi = 0; wi < ud.wheels.length; wi++) ud.wheels[wi].rotation.x += dt * 16 * sprintBoost;
-        }
-        // Subtle dusty alley footstep puffs when sprinting!
-        if (u.mesh.visible && Math.random() < dt * (u.typeId === 'cart_charger' ? 12 : 3.2)) {
-          this.physics.emitSmoke(u.x, u.y + 0.12, u.z, 1, {
-            color: 0x7c766c,
-            colorEnd: 0x45413b,
-            speed: 0.9,
-            upBias: 0.4,
-            gravity: 0.8,
-            life: 0.45,
-            scale: 0.45,
-          });
-        }
+          // Biomechanical Articulated Run/Stride Cycle: hip swing + asymmetric knee flexion, grounded hip-bob & counter-twist!
+          const sprintBoost = u.hasteTimer > 0 || u.typeId === 'cart_charger' ? 1.34 : 1.0;
+          const speedScale = THREE.MathUtils.clamp((u.type.moveSpeed || 6) / 6.2, 0.78, 1.25);
+          u.animTime += dt * 10.8 * sprintBoost * speedScale;
+          const phase = u.animTime;
+          const swing = Math.sin(phase);
+          const cosP = Math.cos(phase);
+
+          // Double-frequency grounded pelvis bob (lowest at pass-through, crisp peak at mid-stride — zero floaty pogo!)
+          const strideBob = (1 - Math.abs(cosP)) * 0.095 + Math.max(0, Math.abs(swing) - 0.7) * 0.05;
+          ud.body.position.y = THREE.MathUtils.lerp(ud.body.position.y, strideBob, damp);
+          const swaggerZ = u.typeId === 'jason_schmidt' ? swing * 0.13 : swing * 0.045;
+          ud.body.rotation.z = THREE.MathUtils.lerp(ud.body.rotation.z, swaggerZ + turnBank, damp);
+          ud.body.rotation.x = THREE.MathUtils.lerp(ud.body.rotation.x, 0.12 * sprintBoost, damp);
+          ud.body.rotation.y = THREE.MathUtils.lerp(ud.body.rotation.y, -swing * 0.09, damp);
+
+          if (ud.leftLeg && ud.rightLeg) {
+            const lKnee = Math.max(0, -cosP) * 0.86;
+            const rKnee = Math.max(0, cosP) * 0.86;
+            ud.leftLeg.rotation.x = swing * 0.62 - lKnee * 0.28;
+            ud.rightLeg.rotation.x = -swing * 0.62 - rKnee * 0.28;
+            if (ud.leftShin) ud.leftShin.rotation.x = lKnee;
+            if (ud.rightShin) ud.rightShin.rotation.x = rKnee;
+          }
+
+          if (ud.leftArm) {
+            const targetLX = u.carryType === 'lumber' ? -1.05 : -swing * 0.62 - 0.12;
+            const targetLZ = u.carryType === 'lumber' ? -0.22 : 0.12;
+            ud.leftArm.rotation.x = THREE.MathUtils.lerp(ud.leftArm.rotation.x, targetLX, damp);
+            ud.leftArm.rotation.z = THREE.MathUtils.lerp(ud.leftArm.rotation.z, targetLZ, damp);
+          }
+
+          if (ud.weaponPivot) {
+            if (isAttacking) {
+              const ap = 1 - Math.min(1, u.swingTimer / 0.28);
+              const snap = ap < 0.28 ? -0.55 * (ap / 0.28) : Math.sin(((ap - 0.28) / 0.72) * Math.PI);
+              ud.weaponPivot.rotation.x = -0.35 - snap * 1.75;
+            } else {
+              const targetWX = u.carryType === 'lumber' ? -1.05 : swing * 0.48 - 0.14;
+              ud.weaponPivot.rotation.x = THREE.MathUtils.lerp(ud.weaponPivot.rotation.x, targetWX, damp);
+            }
+            ud.weaponPivot.rotation.z = THREE.MathUtils.lerp(ud.weaponPivot.rotation.z, -0.08, damp);
+            ud.weaponPivot.rotation.y = THREE.MathUtils.lerp(ud.weaponPivot.rotation.y, 0, damp);
+          }
+
+          if (ud.headPivot) {
+            ud.headPivot.rotation.y = THREE.MathUtils.lerp(ud.headPivot.rotation.y, swing * 0.08, damp);
+            ud.headPivot.rotation.x = THREE.MathUtils.lerp(ud.headPivot.rotation.x, -0.04, damp);
+          }
+          if (ud.cape) {
+            ud.cape.rotation.x = THREE.MathUtils.lerp(ud.cape.rotation.x, 0.42 + Math.abs(swing) * 0.24, damp);
+          }
+          if (ud.lidPivot) {
+            ud.lidPivot.rotation.x = -0.24 - Math.abs(swing) * 0.28;
+          }
+          if (ud.wheels && ud.wheels.length) {
+            for (let wi = 0; wi < ud.wheels.length; wi++) ud.wheels[wi].rotation.x += dt * 16 * sprintBoost;
+          }
+          if (u.mesh.visible && Math.random() < dt * (u.typeId === 'cart_charger' ? 11 : 2.8)) {
+            this.physics.emitSmoke(u.x, u.y + 0.12, u.z, 1, {
+              color: 0x7c766c,
+              colorEnd: 0x45413b,
+              speed: 0.85,
+              upBias: 0.4,
+              gravity: 0.8,
+              life: 0.42,
+              scale: 0.42,
+            });
+          }
         }
       } else if (isAttacking) {
-        // Dramatic Attack Windup -> Forward Lunge Cleave / Heave!
-        const atkPhase = Math.sin((1 - u.swingTimer / 0.3) * Math.PI);
-        ud.body.rotation.x = atkPhase * 0.28;
-        ud.body.rotation.y = Math.sin(u.swingTimer * 18) * 0.32;
-        ud.body.position.y = atkPhase * 0.15;
-        if (ud.weaponPivot) ud.weaponPivot.rotation.x = -atkPhase * 2.1;
-        if (ud.leftArm) ud.leftArm.rotation.x = atkPhase * 0.85;
+        // Multi-Phase Combat Choreography: Coiled Windup (0..0.26) -> Snappy Power Strike / Hurl (0.26..0.62) -> Smooth Follow-Through!
+        const p = 1 - THREE.MathUtils.clamp(u.swingTimer / 0.28, 0, 1);
+        const isCaster = u.typeId === 'cardboard_prophet' || u.type.isHealer;
+        const isHurler = !!u.type.projectile && !isCaster;
+
+        if (u.typeId === 'stray_hound') {
+          const lunge = Math.sin(p * Math.PI);
+          ud.body.position.y = lunge * 0.22;
+          ud.body.rotation.x = -lunge * 0.26;
+          if (ud.headPivot) ud.headPivot.rotation.x = lunge * 0.42;
+          if (ud.leftLeg) ud.leftLeg.rotation.x = -lunge * 0.65;
+          if (ud.rightLeg) ud.rightLeg.rotation.x = lunge * 0.45;
+        } else if (isCaster) {
+          const lift = Math.sin(p * Math.PI);
+          ud.body.position.y = lift * 0.1;
+          ud.body.rotation.x = -lift * 0.12;
+          if (ud.weaponPivot) {
+            ud.weaponPivot.rotation.x = -0.35 - lift * 1.45;
+            ud.weaponPivot.rotation.z = -lift * 0.22;
+          }
+          if (ud.leftArm) ud.leftArm.rotation.x = -lift * 0.95;
+        } else if (isHurler) {
+          // Pitcher coil-back -> explosive forward hurl!
+          const coil = p < 0.3 ? -(p / 0.3) : Math.sin(((p - 0.3) / 0.7) * Math.PI);
+          ud.body.rotation.y = -coil * 0.46;
+          ud.body.rotation.x = Math.max(-0.14, coil * 0.32);
+          if (ud.weaponPivot) {
+            ud.weaponPivot.rotation.x = coil < 0 ? 0.65 * -coil : -coil * 2.15;
+            ud.weaponPivot.rotation.z = -0.18;
+          }
+          if (ud.leftArm) ud.leftArm.rotation.x = -coil * 0.7;
+          if (ud.leftLeg && ud.rightLeg) {
+            ud.leftLeg.rotation.x = -Math.max(0, coil) * 0.34;
+            ud.rightLeg.rotation.x = Math.max(0, coil) * 0.28;
+            if (ud.leftShin) ud.leftShin.rotation.x = Math.max(0, coil) * 0.35;
+          }
+        } else {
+          // Crisp Alternating 2-Hit Melee Combo: Beat 1 Overhead Diagonal Smash | Beat 2 Wide Step-In Horizontal Cleave!
+          let strike = 0;
+          if (p < 0.24) {
+            strike = -Math.sin((p / 0.24) * Math.PI * 0.5) * 0.48; // coiled anticipation windup
+          } else {
+            const sp = (p - 0.24) / 0.76;
+            strike = Math.sin(Math.pow(sp, 0.64) * Math.PI); // explosive snap + smooth follow-through
+          }
+          const isBeat2 = (u.attackCombo || 0) % 2 === 1;
+          ud.body.rotation.x = strike * (isBeat2 ? 0.24 : 0.32);
+          ud.body.rotation.y = (isBeat2 ? 1 : -1) * strike * 0.44;
+          ud.body.position.y = Math.max(0, strike) * 0.11;
+          if (ud.weaponPivot) {
+            if (isBeat2) {
+              ud.weaponPivot.rotation.x = strike < 0 ? -0.95 - strike * 0.6 : -1.25 + strike * 1.45;
+              ud.weaponPivot.rotation.z = -0.55 - strike * 0.68;
+              ud.weaponPivot.rotation.y = strike * 0.92;
+            } else {
+              ud.weaponPivot.rotation.x = strike < 0 ? -2.35 * -strike - 0.4 : -2.35 + strike * 2.85;
+              ud.weaponPivot.rotation.z = -0.18 - Math.max(0, strike) * 0.24;
+              ud.weaponPivot.rotation.y = -strike * 0.28;
+            }
+          }
+          if (ud.leftArm) {
+            ud.leftArm.rotation.x = -0.28 + strike * 0.78;
+            ud.leftArm.rotation.z = 0.24 + Math.max(0, strike) * 0.15;
+          }
+          if (ud.leftLeg && ud.rightLeg) {
+            const stance = Math.max(0, strike);
+            ud.leftLeg.rotation.x = (isBeat2 ? 1 : -1) * stance * 0.34;
+            ud.rightLeg.rotation.x = (isBeat2 ? -1 : 1) * stance * 0.28;
+            if (ud.leftShin) ud.leftShin.rotation.x = stance * (isBeat2 ? 0.18 : 0.42);
+            if (ud.rightShin) ud.rightShin.rotation.x = stance * (isBeat2 ? 0.42 : 0.18);
+          }
+          if (ud.lidPivot) {
+            ud.lidPivot.rotation.x = -0.26 - Math.max(0, -strike) * 0.85;
+          }
+        }
+      } else if ((u.castAnimTimer || 0) > 0) {
+        // Dramatic Heroic Spell-Cast Choreography: levitating arc, arched chest & skyward twin-arm flourish!
+        const cp = 1 - Math.min(1, u.castAnimTimer / 0.58);
+        const arc = Math.sin(cp * Math.PI);
+        ud.body.position.y = arc * 0.32;
+        ud.body.rotation.x = -arc * 0.22;
+        ud.body.rotation.y = Math.sin(cp * Math.PI * 2) * 0.28;
+        if (ud.weaponPivot) {
+          ud.weaponPivot.rotation.x = -0.35 - arc * 2.25;
+          ud.weaponPivot.rotation.z = -arc * 0.34;
+        }
+        if (ud.leftArm) {
+          ud.leftArm.rotation.x = -0.3 - arc * 2.05;
+          ud.leftArm.rotation.z = arc * 0.36;
+        }
+        if (ud.leftLeg && ud.rightLeg) {
+          ud.leftLeg.rotation.x = -arc * 0.22;
+          ud.rightLeg.rotation.x = arc * 0.18;
+          if (ud.leftShin) ud.leftShin.rotation.x = arc * 0.38;
+          if (ud.rightShin) ud.rightShin.rotation.x = arc * 0.28;
+        }
+        if (ud.cape) ud.cape.rotation.x = 0.25 + arc * 0.55;
       } else if (isGatheringCans) {
-        // Expressive 3-Phase Dumpster Diving & Can-Scooping Animation:
-        // Dive forward into dumpster -> clamp shiny can in grabber claw -> heave over shoulder into sack!
+        // Zero-Clipping 3-Phase Dumpster Diving & Can-Scooping (knees flex cleanly so boot soles stay planted at y=0!):
         const cyc = (u.gatherTimer % 0.78) / 0.78;
         if (cyc < 0.45) {
-          // Reaching & rummaging deep into dumpster!
           const p = cyc / 0.45;
-          const wiggle = Math.sin(p * Math.PI * 3) * 0.14;
-          ud.body.rotation.x = 0.42 + Math.sin(p * Math.PI) * 0.14;
+          const wiggle = Math.sin(p * Math.PI * 3) * 0.16;
+          ud.body.rotation.x = 0.44 + Math.sin(p * Math.PI) * 0.14;
           ud.body.rotation.y = wiggle;
-          ud.body.position.y = -0.06;
-          if (ud.weaponPivot) ud.weaponPivot.rotation.x = -1.35 + wiggle;
-          if (ud.leftArm) ud.leftArm.rotation.x = -1.1 - wiggle;
-          if (ud.headPivot) ud.headPivot.rotation.x = 0.25;
+          ud.body.position.y = -0.03;
+          if (ud.leftLeg && ud.rightLeg) {
+            ud.leftLeg.rotation.x = -0.22;
+            ud.rightLeg.rotation.x = 0.16;
+            if (ud.leftShin) ud.leftShin.rotation.x = 0.36;
+            if (ud.rightShin) ud.rightShin.rotation.x = 0.12;
+          }
+          if (ud.weaponPivot) ud.weaponPivot.rotation.x = -1.42 + wiggle;
+          if (ud.leftArm) ud.leftArm.rotation.x = -1.12 - wiggle;
+          if (ud.headPivot) ud.headPivot.rotation.x = 0.26;
         } else {
-          // Lifting shiny can up & flicking it backward over shoulder into the recycling sack!
           const p = (cyc - 0.45) / 0.55;
           const arc = Math.sin(p * Math.PI);
-          ud.body.rotation.x = THREE.MathUtils.lerp(0.42, -0.14, p);
-          ud.body.rotation.y = -arc * 0.24;
-          ud.body.position.y = arc * 0.12;
-          if (ud.weaponPivot) ud.weaponPivot.rotation.x = THREE.MathUtils.lerp(-1.35, -2.75, p);
-          if (ud.leftArm) ud.leftArm.rotation.x = THREE.MathUtils.lerp(-1.1, -0.25, p);
-          if (ud.headPivot) ud.headPivot.rotation.x = -arc * 0.2;
+          ud.body.rotation.x = THREE.MathUtils.lerp(0.44, -0.14, p);
+          ud.body.rotation.y = -arc * 0.26;
+          ud.body.position.y = arc * 0.1;
+          if (ud.leftLeg && ud.rightLeg) {
+            ud.leftLeg.rotation.x = THREE.MathUtils.lerp(-0.22, 0, p);
+            ud.rightLeg.rotation.x = THREE.MathUtils.lerp(0.16, 0, p);
+            if (ud.leftShin) ud.leftShin.rotation.x = THREE.MathUtils.lerp(0.36, 0, p);
+            if (ud.rightShin) ud.rightShin.rotation.x = THREE.MathUtils.lerp(0.12, 0, p);
+          }
+          if (ud.weaponPivot) ud.weaponPivot.rotation.x = THREE.MathUtils.lerp(-1.42, -2.75, p);
+          if (ud.leftArm) ud.leftArm.rotation.x = THREE.MathUtils.lerp(-1.12, -0.25, p);
+          if (ud.headPivot) ud.headPivot.rotation.x = -arc * 0.22;
         }
       } else if (isGatheringPapers) {
-        // Expressive Newspaper Bundling Animation:
-        // Crouch down -> grab stack with both arms -> tug & hoist crisp DAILY NEWS bundle to chest!
+        // Zero-Clipping Newspaper Bundling: realistic knee bend matches hip drop so boots stay 100% on pavement!
         const p = Math.min(1, u.gatherTimer / 2.1);
         if (p < 0.62) {
           const tug = Math.sin(p * Math.PI * 5);
-          ud.body.rotation.x = 0.48 + Math.abs(tug) * 0.12;
-          ud.body.position.y = -0.14 + Math.abs(tug) * 0.07;
+          ud.body.rotation.x = 0.46 + Math.abs(tug) * 0.12;
+          ud.body.position.y = -0.055 + Math.abs(tug) * 0.04;
           if (ud.leftArm) {
-            ud.leftArm.rotation.x = -1.25 - tug * 0.22;
+            ud.leftArm.rotation.x = -1.28 - tug * 0.22;
             ud.leftArm.rotation.z = -0.26;
           }
-          if (ud.weaponPivot) ud.weaponPivot.rotation.x = -1.25 + tug * 0.22;
+          if (ud.weaponPivot) ud.weaponPivot.rotation.x = -1.28 + tug * 0.22;
           if (ud.headPivot) ud.headPivot.rotation.x = 0.28;
           if (ud.leftLeg && ud.rightLeg) {
-            ud.leftLeg.rotation.x = -0.28;
-            ud.rightLeg.rotation.x = -0.28;
+            ud.leftLeg.rotation.x = -0.32;
+            ud.rightLeg.rotation.x = -0.26;
+            if (ud.leftShin) ud.leftShin.rotation.x = 0.56;
+            if (ud.rightShin) ud.rightShin.rotation.x = 0.48;
           }
         } else {
-          // Stand tall & hoist the freshly grabbed DAILY NEWS bundle in both arms!
           const lift = (p - 0.62) / 0.38;
-          ud.body.rotation.x = THREE.MathUtils.lerp(0.48, -0.06, lift);
-          ud.body.position.y = THREE.MathUtils.lerp(-0.12, 0.08, lift);
+          ud.body.rotation.x = THREE.MathUtils.lerp(0.46, -0.06, lift);
+          ud.body.position.y = THREE.MathUtils.lerp(-0.05, 0.06, lift);
           if (ud.leftArm) {
             ud.leftArm.rotation.x = -1.1;
             ud.leftArm.rotation.z = -0.24;
@@ -2512,48 +2667,210 @@ export class GameWorld {
           if (ud.weaponPivot) ud.weaponPivot.rotation.x = -1.1;
           if (ud.headPivot) ud.headPivot.rotation.x = THREE.MathUtils.lerp(0.25, 0, lift);
           if (ud.leftLeg && ud.rightLeg) {
-            ud.leftLeg.rotation.x = THREE.MathUtils.lerp(-0.28, 0, lift);
-            ud.rightLeg.rotation.x = THREE.MathUtils.lerp(-0.28, 0, lift);
+            ud.leftLeg.rotation.x = THREE.MathUtils.lerp(-0.32, 0, lift);
+            ud.rightLeg.rotation.x = THREE.MathUtils.lerp(-0.26, 0, lift);
+            if (ud.leftShin) ud.leftShin.rotation.x = THREE.MathUtils.lerp(0.56, 0, lift);
+            if (ud.rightShin) ud.rightShin.rotation.x = THREE.MathUtils.lerp(0.48, 0, lift);
           }
         }
       } else if (isBuildingWork) {
-        // Worker Construction Hammering!
+        // Worker Construction Hammering with planted athletic stance!
         const wSwing = Math.sin(tAnim * 13);
-        ud.body.rotation.x = 0.18 + Math.abs(wSwing) * 0.18;
-        ud.body.position.y = Math.abs(wSwing) * 0.08;
-        if (ud.weaponPivot) ud.weaponPivot.rotation.x = -0.7 - wSwing * 0.95;
-        if (ud.leftArm) ud.leftArm.rotation.x = -0.45 + wSwing * 0.5;
+        ud.body.rotation.x = 0.2 + Math.abs(wSwing) * 0.16;
+        ud.body.rotation.y = wSwing * 0.18;
+        ud.body.position.y = Math.abs(wSwing) * 0.06;
+        if (ud.weaponPivot) ud.weaponPivot.rotation.x = -0.75 - wSwing * 0.98;
+        if (ud.leftArm) ud.leftArm.rotation.x = -0.48 + wSwing * 0.5;
         if (ud.headPivot) ud.headPivot.rotation.x = wSwing * 0.15;
-      } else {
-        // Expressive Idle Breathing, Weight-Shift & Street Look-Around!
-        const breath = Math.sin(tAnim * 2.4);
-        const look = Math.sin(tAnim * 0.85) * Math.cos(tAnim * 0.45);
-        ud.body.position.y = THREE.MathUtils.lerp(ud.body.position.y, Math.max(0, breath * 0.045), 0.18);
-        ud.body.rotation.z = THREE.MathUtils.lerp(ud.body.rotation.z, Math.sin(tAnim * 1.1) * 0.025, 0.15);
-        ud.body.rotation.x = THREE.MathUtils.lerp(ud.body.rotation.x, 0, 0.18);
-        ud.body.rotation.y = THREE.MathUtils.lerp(ud.body.rotation.y, 0, 0.2);
         if (ud.leftLeg && ud.rightLeg) {
-          ud.leftLeg.rotation.x *= 0.82;
-          ud.rightLeg.rotation.x *= 0.82;
+          ud.leftLeg.rotation.x = -0.18;
+          ud.rightLeg.rotation.x = 0.18;
+          if (ud.leftShin) ud.leftShin.rotation.x = 0.26;
         }
+      } else {
+        // Elaborate Character-Specific Idle Theatrics, Weight-Shift & Living Personality Cycles!
+        const breath = Math.sin(tAnim * 2.4);
+        const sway = Math.sin(tAnim * 1.15);
+        const look = Math.sin(tAnim * 0.92) * Math.cos(tAnim * 0.48);
+        const idleBeat = (tAnim * 0.72) % 6.0; // 6-second expressive theatrical loop per unit!
+        const actWindow = idleBeat > 3.8 ? Math.sin(((idleBeat - 3.8) / 2.2) * Math.PI) : 0;
+
+        const isJason = u.typeId === 'jason_schmidt';
+        const isMatt = u.typeId === 'matt_kelly';
+        const isAndrew = u.typeId === 'andrew_holcomb';
+        const isDan = u.typeId === 'dan_biggle';
+        const isTyler = u.typeId === 'tyler_pitterle';
+        const isMoleman = u.typeId === 'hans_moleman' || u.typeId === 'rival_moleman';
+        const isWarthog = u.typeId === 'warthog';
+        const isWorker = !!u.type.isWorker;
+        const isMedic = !!u.type.isHealer;
+        const isProphet = u.typeId === 'cardboard_prophet';
+        const isCart = u.typeId === 'cart_charger';
+
+        const idleTiltZ = isJason ? sway * 0.085 : isWorker ? sway * 0.042 : sway * 0.026;
+        const idleLeanX = isMoleman
+          ? 0.08 + actWindow * 0.09
+          : isJason && actWindow > 0.2
+          ? -actWindow * 0.18 // leans head/chest back chugging tallboy!
+          : isMatt
+          ? -0.04 - actWindow * 0.08 // proud Taco King chest-out salute!
+          : isTyler
+          ? 0.06 - actWindow * 0.12 // stationary nose-manual balance!
+          : 0;
+        const idleStanceY = isTyler
+          ? 0.36 + sway * 0.08
+          : isWorker
+          ? sway * 0.12 + actWindow * 0.18
+          : sway * 0.05;
+
+        ud.body.position.y = THREE.MathUtils.lerp(ud.body.position.y, Math.max(0, (breath + 1) * 0.024), softDamp);
+        ud.body.rotation.z = THREE.MathUtils.lerp(ud.body.rotation.z, idleTiltZ, softDamp);
+        ud.body.rotation.x = THREE.MathUtils.lerp(ud.body.rotation.x, idleLeanX, softDamp);
+        ud.body.rotation.y = THREE.MathUtils.lerp(ud.body.rotation.y, idleStanceY, softDamp);
+
+        if (ud.leftLeg && ud.rightLeg) {
+          const skateRoll = isTyler ? sway * 0.22 : isWorker ? sway * 0.06 : 0;
+          ud.leftLeg.rotation.x = THREE.MathUtils.lerp(ud.leftLeg.rotation.x, skateRoll, damp);
+          ud.rightLeg.rotation.x = THREE.MathUtils.lerp(ud.rightLeg.rotation.x, -skateRoll * 0.65, damp);
+          if (ud.leftShin) {
+            const kL = isTyler ? Math.max(0, skateRoll) * 0.35 + actWindow * 0.22 : Math.max(0, -sway) * 0.12;
+            ud.leftShin.rotation.x = THREE.MathUtils.lerp(ud.leftShin.rotation.x, kL, damp);
+          }
+          if (ud.rightShin) {
+            const kR = Math.max(0, sway) * 0.12;
+            ud.rightShin.rotation.x = THREE.MathUtils.lerp(ud.rightShin.rotation.x, kR, damp);
+          }
+        }
+
         if (ud.leftArm) {
-          ud.leftArm.rotation.x = THREE.MathUtils.lerp(ud.leftArm.rotation.x, breath * 0.08, 0.15);
-          ud.leftArm.rotation.z = 0.08 + breath * 0.04;
+          let targetLX = breath * 0.09;
+          let targetLZ = 0.1 + breath * 0.04;
+          if (isJason && actWindow > 0.05) {
+            targetLX = -1.45 * actWindow; // raises 40oz tallboy bottle to mouth!
+            targetLZ = -0.24 * actWindow;
+          } else if (isDan) {
+            targetLX = -0.62; // cradles open glowing laptop
+            targetLZ = -0.12;
+          } else if (isMedic && actWindow > 0.05) {
+            targetLX = -0.95 * actWindow; // lifts clipboard to read case notes!
+            targetLZ = -0.18 * actWindow;
+          } else if (isMatt && actWindow > 0.05) {
+            targetLX = -1.25 * actWindow; // raises Royal Taco Scepter!
+          } else if (isWorker && actWindow > 0.05) {
+            targetLX = -0.55 * actWindow; // adjusts backpack strap / wipes brow
+          } else if (isAndrew) {
+            targetLX = sway * 0.18; // gently swings yellow mop bucket
+          }
+          ud.leftArm.rotation.x = THREE.MathUtils.lerp(ud.leftArm.rotation.x, targetLX, softDamp);
+          ud.leftArm.rotation.z = THREE.MathUtils.lerp(ud.leftArm.rotation.z, targetLZ, softDamp);
         }
+
         if (ud.weaponPivot) {
-          ud.weaponPivot.rotation.x = THREE.MathUtils.lerp(ud.weaponPivot.rotation.x, -0.1 + breath * 0.09, 0.15);
+          let targetWX = -0.14 + breath * 0.09;
+          let targetWZ = -0.08;
+          let targetWY = 0;
+          if (isDan) {
+            // Rapid IT keyboard typing + occasional glasses push!
+            targetWX = actWindow > 0.5 ? -1.35 : -0.48 + Math.sin(tAnim * 18) * 0.08;
+            targetWY = Math.cos(tAnim * 14) * 0.06;
+          } else if (isWorker && actWindow > 0.05) {
+            // Snappy double test-twirl of the aluminum can-grabber claw!
+            targetWX = -0.65 - Math.sin(actWindow * Math.PI * 3) * 0.35;
+            targetWZ = -0.22 * actWindow;
+          } else if (isMoleman && actWindow > 0.05) {
+            // Double cane tap on the concrete!
+            targetWX = -0.28 + Math.abs(Math.sin(actWindow * Math.PI * 2)) * 0.24;
+          } else if (isWarthog && actWindow > 0.05) {
+            // Menacing brawler trash-bag shoulder heft!
+            targetWX = -0.68 * actWindow;
+            targetWZ = -0.28 * actWindow;
+          } else if (isMatt && actWindow > 0.05) {
+            // Holds Giant Supreme Taco high in royal decree!
+            targetWX = -1.35 * actWindow;
+          } else if (isAndrew && actWindow > 0.05) {
+            // Inspects & pumps giant red rubber plunger!
+            targetWX = -0.78 - Math.sin(actWindow * Math.PI * 2) * 0.25;
+          } else if (isProphet && actWindow > 0.05) {
+            targetWX = -1.15 * actWindow;
+          }
+          ud.weaponPivot.rotation.x = THREE.MathUtils.lerp(ud.weaponPivot.rotation.x, targetWX, softDamp);
+          ud.weaponPivot.rotation.z = THREE.MathUtils.lerp(ud.weaponPivot.rotation.z, targetWZ, softDamp);
+          ud.weaponPivot.rotation.y = THREE.MathUtils.lerp(ud.weaponPivot.rotation.y, targetWY, softDamp);
         }
+
         if (ud.headPivot) {
-          ud.headPivot.rotation.y = THREE.MathUtils.lerp(ud.headPivot.rotation.y, look * 0.36, 0.12);
-          ud.headPivot.rotation.x = THREE.MathUtils.lerp(ud.headPivot.rotation.x, breath * 0.05, 0.12);
+          const targetHY = isTyler ? -0.32 + look * 0.32 : look * 0.44;
+          const targetHX =
+            isJason && actWindow > 0.1
+              ? -0.34 * actWindow
+              : isMedic && actWindow > 0.1
+              ? 0.26 * actWindow
+              : isDan
+              ? 0.16 + Math.sin(tAnim * 5) * 0.04
+              : breath * 0.055;
+          ud.headPivot.rotation.y = THREE.MathUtils.lerp(ud.headPivot.rotation.y, targetHY, softDamp);
+          ud.headPivot.rotation.x = THREE.MathUtils.lerp(ud.headPivot.rotation.x, targetHX, softDamp);
         }
         if (ud.cape) {
-          ud.cape.rotation.x = THREE.MathUtils.lerp(ud.cape.rotation.x, 0.2 + breath * 0.06, 0.12);
+          ud.cape.rotation.x = THREE.MathUtils.lerp(ud.cape.rotation.x, 0.22 + (breath + 1) * 0.07 + actWindow * 0.14, softDamp);
+        }
+        if (ud.dogTail) {
+          ud.dogTail.rotation.y = Math.sin(tAnim * 7.5) * 0.48;
+        }
+        if (ud.lidPivot) {
+          ud.lidPivot.rotation.x = THREE.MathUtils.lerp(
+            ud.lidPivot.rotation.x,
+            -0.22 - Math.max(0, breath) * 0.1 - actWindow * 0.32,
+            softDamp
+          );
         }
         if (ud.boardGroup) {
-          ud.boardGroup.position.y = THREE.MathUtils.lerp(ud.boardGroup.position.y, 0.18, 0.2);
-          ud.boardGroup.rotation.x = THREE.MathUtils.lerp(ud.boardGroup.rotation.x, 0, 0.2);
-          ud.boardGroup.rotation.z = THREE.MathUtils.lerp(ud.boardGroup.rotation.z, 0, 0.2);
+          const manualTilt = isTyler ? -actWindow * 0.28 : 0;
+          ud.boardGroup.position.y = THREE.MathUtils.lerp(ud.boardGroup.position.y, 0.18 + actWindow * 0.04, damp);
+          ud.boardGroup.position.z = THREE.MathUtils.lerp(ud.boardGroup.position.z || 0, isTyler ? sway * 0.16 : 0, damp);
+          ud.boardGroup.rotation.x = THREE.MathUtils.lerp(ud.boardGroup.rotation.x, manualTilt, damp);
+          ud.boardGroup.rotation.z = THREE.MathUtils.lerp(ud.boardGroup.rotation.z, 0, damp);
+          if (isTyler && ud.wheels?.length) {
+            for (let wi = 0; wi < ud.wheels.length; wi++) ud.wheels[wi].rotation.x += Math.cos(tAnim * 1.15) * dt * 5.0;
+          }
+        }
+        if (isCart && ud.wheels?.length) {
+          for (let wi = 0; wi < ud.wheels.length; wi++) ud.wheels[wi].rotation.x += Math.sin(tAnim * 2.2) * dt * 4.0;
+        }
+      }
+
+      // Layer 3D orbiting Prophet plasma ring & additive Hit-Impact Flinch on top of any state!
+      if (ud.prophetRing) {
+        ud.prophetRing.rotation.x += dt * 2.4;
+        ud.prophetRing.rotation.y += dt * 3.1;
+      }
+      if (ud.prophetOrb) {
+        ud.prophetOrb.rotation.y -= dt * 2.8;
+      }
+      if ((u.flinchTimer || 0) > 0) {
+        const fl = Math.sin((u.flinchTimer / 0.18) * Math.PI);
+        ud.body.rotation.x -= fl * 0.28;
+        ud.body.rotation.z += fl * 0.14;
+      }
+
+      // Zero-Clipping Slope-Aligned Tactical Selection Ring (rotates flat around Y, hugs terrain slope normal!)
+      if (ud.selectionRing && ud.selectionRing.visible) {
+        const eps = 0.6;
+        const hL = this.terrain.getHeight(u.x - eps, u.z);
+        const hR = this.terrain.getHeight(u.x + eps, u.z);
+        const hD = this.terrain.getHeight(u.x, u.z - eps);
+        const hU = this.terrain.getHeight(u.x, u.z + eps);
+        const worldSlopeX = (hU - hD) / (2 * eps);
+        const worldSlopeZ = -(hR - hL) / (2 * eps);
+        const cR = Math.cos(-u.displayRot);
+        const sR = Math.sin(-u.displayRot);
+        ud.selectionRing.rotation.x = worldSlopeX * cR - worldSlopeZ * sR;
+        ud.selectionRing.rotation.z = worldSlopeX * sR + worldSlopeZ * cR;
+        const disc = ud.selectionRing.userData.disc;
+        if (disc) {
+          disc.rotation.y += dt * 0.55;
+          const pulse = 1 + Math.sin(tAnim * 3.2) * 0.028;
+          disc.scale.set(pulse, 1, pulse);
         }
       }
       if (ud.glowDisc) {
@@ -2577,6 +2894,7 @@ export class GameWorld {
       if (u.attackTimer <= 0) {
         u.attackTimer = u.type.attackCooldown;
         u.swingTimer = 0.28;
+        u.attackCombo = ((u.attackCombo || 0) + 1) % 2;
         if (u.type.projectile) {
           this.spawnProjectile(u, target, u.type.projectile, u.damage);
           if (u.typeId === 'warthog' && Math.random() < 0.55) sound.warthogYell(0.9);

@@ -3,6 +3,7 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { MAPS } from './data/roster.js';
 import { RTSCamera } from './engine/camera.js';
@@ -22,7 +23,14 @@ const renderer = new THREE.WebGLRenderer({
   antialias: true,
   powerPreference: 'high-performance',
 });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+function getOptimalPixelRatio(ultra = true) {
+  if (!ultra) return 1;
+  const isCompactTouch =
+    window.matchMedia?.('(pointer: coarse)').matches && Math.min(window.innerWidth, window.innerHeight) < 620;
+  return Math.min(window.devicePixelRatio || 1, isCompactTouch ? 1.65 : 2);
+}
+
+renderer.setPixelRatio(getOptimalPixelRatio(true));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -84,11 +92,14 @@ const rimLight = new THREE.DirectionalLight(0x7cc0ff, 0.52);
 rimLight.position.set(-60, 44, -55);
 scene.add(rimLight);
 
-const sunLight = new THREE.DirectionalLight(0xfff1cf, 1.55);
+const isMobileGpu =
+  window.matchMedia?.('(pointer: coarse)').matches && Math.min(window.innerWidth, window.innerHeight) < 768;
+const shadowMapRes = isMobileGpu ? 2048 : 3072;
+const sunLight = new THREE.DirectionalLight(0xfff1cf, 1.76);
 sunLight.position.set(55, 88, 45);
 sunLight.castShadow = true;
-sunLight.shadow.mapSize.width = 2048;
-sunLight.shadow.mapSize.height = 2048;
+sunLight.shadow.mapSize.width = shadowMapRes;
+sunLight.shadow.mapSize.height = shadowMapRes;
 sunLight.shadow.camera.near = 8;
 sunLight.shadow.camera.far = 190;
 // Tight camera-tracking frustum for razor-sharp shadows on every unit, palm & fence!
@@ -97,27 +108,63 @@ sunLight.shadow.camera.left = -SHADOW_EXTENT;
 sunLight.shadow.camera.right = SHADOW_EXTENT;
 sunLight.shadow.camera.top = SHADOW_EXTENT;
 sunLight.shadow.camera.bottom = -SHADOW_EXTENT;
-sunLight.shadow.bias = -0.00045;
-sunLight.shadow.normalBias = 0.035;
+sunLight.shadow.bias = -0.00038;
+sunLight.shadow.normalBias = 0.024;
 scene.add(sunLight);
 scene.add(sunLight.target);
 
 const cameraCtrl = new RTSCamera(window.innerWidth / window.innerHeight);
 
-// Selective UnrealBloom Post-Processing Pipeline (subtle, rock-steady glow ONLY on hot spells & fire — zero screen pulsing!)
+// Selective UnrealBloom + Crisp Micro-Contrast & Color-Grade Post-Processing Pipeline!
 let ultraGfx = true;
 const composer = new EffectComposer(renderer);
 const renderPass = new RenderPass(scene, cameraCtrl.camera);
 const bloomPass = new UnrealBloomPass(
   new THREE.Vector2(window.innerWidth, window.innerHeight),
-  0.16,
-  0.32,
-  1.05
+  0.2,
+  0.36,
+  0.94
 );
 const outputPass = new OutputPass();
+const gradePass = new ShaderPass({
+  uniforms: {
+    tDiffuse: { value: null },
+    texel: { value: new THREE.Vector2(1 / window.innerWidth, 1 / window.innerHeight) },
+  },
+  vertexShader: `
+    varying vec2 vUv;
+    void main() {
+      vUv = uv;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }
+  `,
+  fragmentShader: `
+    uniform sampler2D tDiffuse;
+    uniform vec2 texel;
+    varying vec2 vUv;
+    void main() {
+      vec4 center = texture2D(tDiffuse, vUv);
+      vec3 blur = 0.25 * (
+        texture2D(tDiffuse, vUv + vec2(texel.x, 0.0)).rgb +
+        texture2D(tDiffuse, vUv - vec2(texel.x, 0.0)).rgb +
+        texture2D(tDiffuse, vUv + vec2(0.0, texel.y)).rgb +
+        texture2D(tDiffuse, vUv - vec2(0.0, texel.y)).rgb
+      );
+      // Subtle micro-sharpen for crisp silhouettes & signage
+      vec3 col = clamp(center.rgb + (center.rgb - blur) * 0.28, 0.0, 1.0);
+      // Gentle vibrance boost + soft cinematic vignette
+      float luma = dot(col, vec3(0.299, 0.587, 0.114));
+      col = mix(vec3(luma), col, 1.08);
+      vec2 d = vUv - 0.5;
+      col *= 1.0 - dot(d, d) * 0.16;
+      gl_FragColor = vec4(col, center.a);
+    }
+  `,
+});
 composer.addPass(renderPass);
 composer.addPass(bloomPass);
 composer.addPass(outputPass);
+composer.addPass(gradePass);
 
 const btnGfx = document.getElementById('btn-gfx');
 if (btnGfx) {
@@ -125,7 +172,7 @@ if (btnGfx) {
     ultraGfx = !ultraGfx;
     btnGfx.classList.toggle('active', ultraGfx);
     btnGfx.textContent = ultraGfx ? '✨ Ultra GFX' : '⚡ Fast GFX';
-    renderer.setPixelRatio(ultraGfx ? Math.min(window.devicePixelRatio || 1, 2) : 1);
+    renderer.setPixelRatio(getOptimalPixelRatio(ultraGfx));
     sound.click();
   });
 }
@@ -141,6 +188,29 @@ const chatLogEl = document.getElementById('chat-log');
 const chatWrapEl = document.getElementById('chat-input-wrap');
 const chatInputEl = document.getElementById('chat-input');
 const btnChat = document.getElementById('btn-chat');
+const btnChatSend = document.getElementById('btn-chat-send');
+const btnChatClose = document.getElementById('btn-chat-close');
+
+function submitInGameChat() {
+  if (!chatWrapEl || !chatInputEl) return;
+  const text = chatInputEl.value.trim();
+  chatInputEl.value = '';
+  chatInputEl.blur();
+  chatWrapEl.classList.add('hidden');
+  if (text) {
+    const myFaction = world ? world.localFaction : 'PLAYER';
+    appendChatMessage(myFaction, text);
+    sound.click();
+    net.send({ type: 'chat', sender: myFaction, text });
+  }
+}
+
+function closeInGameChat() {
+  if (!chatWrapEl || !chatInputEl) return;
+  chatInputEl.value = '';
+  chatInputEl.blur();
+  chatWrapEl.classList.add('hidden');
+}
 
 function appendChatMessage(senderRole, text) {
   if (!chatLogEl || !text) return;
@@ -168,18 +238,14 @@ if (chatWrapEl && chatInputEl) {
   chatInputEl.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') {
       e.preventDefault();
-      const text = chatInputEl.value.trim();
-      chatInputEl.value = '';
-      chatInputEl.blur();
-      chatWrapEl.classList.add('hidden');
-      if (text) {
-        const myFaction = world ? world.localFaction : 'PLAYER';
-        appendChatMessage(myFaction, text);
-        sound.click();
-        net.send({ type: 'chat', sender: myFaction, text });
-      }
+      submitInGameChat();
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      closeInGameChat();
     }
   });
+  btnChatSend?.addEventListener('click', submitInGameChat);
+  btnChatClose?.addEventListener('click', closeInGameChat);
 }
 
 let netSyncTimer = 0;
@@ -535,17 +601,17 @@ function renderLobbyUI() {
   if (btnLobbyReady) {
     btnLobbyReady.classList.toggle('hidden', isAi);
     btnLobbyReady.classList.toggle('is-ready', myReady);
-    btnLobbyReady.textContent = myReady ? 'READY ✓' : 'READY';
+    btnLobbyReady.textContent = myReady ? 'READY ✓' : 'READY UP';
   }
   if (btnLobbyStart) {
     btnLobbyStart.classList.toggle('hidden', !isHost);
     if (isAi) {
       btnLobbyStart.disabled = false;
-      btnLobbyStart.textContent = 'START GAME';
+      btnLobbyStart.textContent = 'LAUNCH MATCH';
     } else {
       const everyoneReady = lobby.players.length >= 2 && lobby.players.every((p) => p.ready);
       btnLobbyStart.disabled = !everyoneReady;
-      btnLobbyStart.textContent = 'START GAME';
+      btnLobbyStart.textContent = 'LAUNCH MATCH';
     }
   }
 }
@@ -815,14 +881,15 @@ lobbyStatusLine?.addEventListener('click', () => {
 
 btnCopyInvite?.addEventListener('click', async () => {
   const url = net.getShareUrl();
+  const labelEl = document.getElementById('copy-invite-label');
   try {
     await navigator.clipboard.writeText(url);
-    const prev = btnCopyInvite.textContent;
-    btnCopyInvite.textContent = '✓ Copied!';
+    const prev = labelEl ? labelEl.textContent : 'Invite Link';
+    if (labelEl) labelEl.textContent = 'Copied!';
     setTimeout(() => {
-      if (btnCopyInvite) btnCopyInvite.textContent = prev;
+      if (labelEl) labelEl.textContent = prev;
     }, 1800);
-    appendLobbyChat('', 'Game link copied! Anyone who opens it joins right in.', true);
+    appendLobbyChat('', 'Invite link copied — anyone opening it joins your lobby.', true);
   } catch {
     appendLobbyChat('', url, true);
   }
@@ -831,8 +898,9 @@ btnCopyInvite?.addEventListener('click', async () => {
 
 btnLobbyMusic?.addEventListener('click', () => {
   const on = sound.toggleLobbyMusic();
-  btnLobbyMusic.textContent = on ? '🎵' : '🔇';
-  btnLobbyMusic.style.opacity = on ? '1' : '0.55';
+  document.getElementById('icon-music-on')?.classList.toggle('hidden', !on);
+  document.getElementById('icon-music-off')?.classList.toggle('hidden', on);
+  btnLobbyMusic.style.opacity = on ? '1' : '0.6';
 });
 
 // Auto-kickstart the ridiculous 8-bit lobby song on the user's first click/key in the lobby!
@@ -842,6 +910,7 @@ function kickLobbyMusic() {
   }
 }
 window.addEventListener('pointerdown', kickLobbyMusic);
+window.addEventListener('touchend', kickLobbyMusic, { passive: true });
 window.addEventListener('keydown', kickLobbyMusic);
 
 btnLeaveLobby?.addEventListener('click', () => {
@@ -980,20 +1049,20 @@ const _sunsetSunCol = new THREE.Color(0xff944d);
 const _nightSunCol = new THREE.Color(0x6e9bff);
 
 function updateAtmosphere(dayTime, mapConfig, camTarget) {
-  // Rock-steady, crystal-clear tournament-grade outdoor lighting (ZERO pulsating or dark washout!)
-  const snapStep = (SHADOW_EXTENT * 2) / 2048;
+  // Crisp Three-Point Outdoor Lighting Rig (sharp key/fill/rim sculpting, zero screen pulsing!)
+  const snapStep = (SHADOW_EXTENT * 2) / shadowMapRes;
   const sx = Math.round(camTarget.x / snapStep) * snapStep;
   const sz = Math.round(camTarget.z / snapStep) * snapStep;
   sunLight.target.position.set(sx, 0, sz);
-  sunLight.position.set(sx + 46, 78, sz + 38);
+  sunLight.position.set(sx + 48, 82, sz + 40);
   sunLight.target.updateMatrixWorld();
 
   sunLight.color.setHex(mapConfig.sunColor || 0xfff4df);
-  sunLight.intensity = 1.55;
-  ambientLight.intensity = 0.92;
-  rimLight.intensity = 0.48;
-  scene.environmentIntensity = 0.48;
-  bloomPass.strength = 0.16;
+  sunLight.intensity = 1.78;
+  ambientLight.intensity = 0.78;
+  rimLight.intensity = 0.62;
+  scene.environmentIntensity = 0.6;
+  bloomPass.strength = 0.2;
 
   skyUniforms.topColor.value.setHex(mapConfig.skyColor || 0x5c728a);
   skyUniforms.horizonColor.value.setHex(mapConfig.fogColor || 0x8ea0b2);
@@ -1061,14 +1130,19 @@ function startMatch(mapId = 'monrovia', heroId = 'jason_schmidt', netOpts = {}) 
   hud.markDirty();
 }
 
-window.addEventListener('resize', () => {
+function handleViewportResize() {
   const w = window.innerWidth;
   const h = window.innerHeight;
+  renderer.setPixelRatio(getOptimalPixelRatio(ultraGfx));
   renderer.setSize(w, h);
   composer.setSize(w, h);
   bloomPass.setSize(w, h);
+  gradePass.uniforms.texel.value.set(1 / w, 1 / h);
   cameraCtrl.setAspect(w / h);
-});
+}
+
+window.addEventListener('resize', handleViewportResize);
+window.addEventListener('orientationchange', () => setTimeout(handleViewportResize, 120));
 
 // Auto-join the zero-code shared BumCraft Lobby immediately on load!
 const params = new URLSearchParams(window.location.search);
