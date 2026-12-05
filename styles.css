@@ -1509,8 +1509,111 @@ html, body {
 }
 
 .lobby-player-card.empty-slot {
-  opacity: 0.52;
+  opacity: 0.78;
   border-style: dashed;
+}
+
+.lobby-player-card.ai-slot {
+  border-color: rgba(251, 191, 36, 0.28);
+}
+
+.lobby-slot-label {
+  flex: 1;
+  min-width: 0;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #f8fafc;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lobby-slot-label.muted {
+  color: rgba(203, 213, 225, 0.62);
+  font-weight: 600;
+}
+
+.lobby-ready-badge.clickable {
+  cursor: pointer;
+  font-family: inherit;
+  transition: transform 0.12s ease, background 0.14s ease, border-color 0.14s ease;
+}
+
+.lobby-ready-badge.clickable:hover {
+  transform: scale(1.04);
+  border-color: rgba(74, 222, 128, 0.8);
+  color: #ffffff;
+}
+
+.lobby-add-ai-btn {
+  background: rgba(245, 158, 11, 0.18);
+  border: 1px solid rgba(251, 191, 36, 0.45);
+  color: #fde68a;
+  font-size: 10.5px;
+  font-weight: 800;
+  padding: 3px 9px;
+  border-radius: 999px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.14s ease, border-color 0.14s ease, transform 0.12s ease;
+}
+
+.lobby-add-ai-btn:hover {
+  background: rgba(245, 158, 11, 0.34);
+  border-color: rgba(251, 191, 36, 0.8);
+  color: #ffffff;
+  transform: scale(1.03);
+}
+
+.lobby-ai-diff-chip {
+  font-size: 10.5px;
+  font-weight: 800;
+  padding: 2px 9px;
+  border-radius: 999px;
+  cursor: pointer;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.1);
+  color: #f8fafc;
+  white-space: nowrap;
+  transition: transform 0.12s ease, filter 0.12s ease;
+}
+
+.lobby-ai-diff-chip:hover:not(:disabled) {
+  transform: scale(1.05);
+  filter: brightness(1.15);
+}
+
+.lobby-ai-diff-chip.diff-easy {
+  background: rgba(56, 189, 248, 0.24);
+  border-color: rgba(125, 211, 252, 0.62);
+  color: #bae6fd;
+}
+
+.lobby-ai-diff-chip.diff-normal {
+  background: rgba(245, 158, 11, 0.26);
+  border-color: rgba(251, 191, 36, 0.65);
+  color: #fde68a;
+}
+
+.lobby-ai-diff-chip.diff-hard {
+  background: rgba(239, 68, 68, 0.32);
+  border-color: rgba(248, 113, 113, 0.78);
+  color: #fecaca;
+}
+
+.lobby-slot-remove {
+  background: transparent;
+  border: none;
+  color: rgba(241, 245, 249, 0.55);
+  font-size: 11px;
+  font-weight: 800;
+  padding: 2px 4px;
+  cursor: pointer;
+  line-height: 1;
+}
+
+.lobby-slot-remove:hover {
+  color: #f87171;
 }
 
 .lobby-team-dot {

@@ -214,7 +214,7 @@ const btnLobbyStart = document.getElementById('btn-lobby-start');
 const LOBBY_MAP_BG = {
   monrovia: './assets/lobby-skidrow.jpg',
   san_francisco: './assets/lobby-tenderloin.jpg',
-  pasadena: './assets/lobby-elmonte.jpg',
+  pasadena: './assets/lobby-elmonte.jpg?v=2',
 };
 
 const AI_DIFF_META = {
@@ -280,22 +280,78 @@ function getNextOpenSlot() {
   return -1;
 }
 
+const AI_DIFF_ORDER = ['easy', 'normal', 'hard'];
+
+function toggleMyReady() {
+  let me = lobby.players.find((p) => p.id === lobby.myId);
+  if (!me && (net.role === 'HOST' || net.role === 'SOLO')) {
+    me = lobby.players.find((p) => p.slot === 0 && !p.isAi);
+    if (me) lobby.myId = me.id;
+  }
+  lobby.myReady = !lobby.myReady;
+  if (me) me.ready = lobby.myReady;
+  if (net.role === 'HOST') {
+    broadcastLobbyState();
+  } else if (net.role === 'GUEST') {
+    net.send({ type: 'playerUpdate', name: lobby.myName, ready: lobby.myReady });
+  }
+  sound.selectPop(true);
+  renderLobbyUI();
+}
+
+function addAiToSlot(slot) {
+  if (lobby.players.some((p) => p.slot === slot)) return;
+  const faction = slot % 2 === 0 ? 'PLAYER' : 'ENEMY';
+  lobby.players.push({
+    id: `ai_slot_${slot}`,
+    slot,
+    name: 'AI Bot',
+    ready: true,
+    isAi: true,
+    aiDiff: 'normal',
+    faction,
+  });
+  sound.selectPop(true);
+  renderLobbyUI();
+  broadcastLobbyState();
+}
+
+function cycleAiSlotDiff(slot) {
+  const aiPlayer = lobby.players.find((p) => p.slot === slot && p.isAi);
+  if (!aiPlayer) return;
+  const idx = AI_DIFF_ORDER.indexOf(aiPlayer.aiDiff || 'normal');
+  aiPlayer.aiDiff = AI_DIFF_ORDER[(idx + 1) % AI_DIFF_ORDER.length];
+  sound.click();
+  renderLobbyUI();
+  broadcastLobbyState();
+}
+
+function removeAiFromSlot(slot) {
+  lobby.players = lobby.players.filter((p) => !(p.slot === slot && p.isAi));
+  sound.click();
+  renderLobbyUI();
+  broadcastLobbyState();
+}
+
 function renderLobbyRoster() {
   if (!lobbyPlayersRoster) return;
   const focusedId = document.activeElement?.dataset?.playerId || null;
   const selStart = document.activeElement?.selectionStart;
+  const canManageSlots = net.role === 'HOST' || net.role === 'SOLO';
   lobbyPlayersRoster.innerHTML = '';
 
+  let renderedMyInput = false;
   for (let slot = 0; slot < 4; slot++) {
     const player = lobby.players.find((p) => p.slot === slot);
     const card = document.createElement('div');
-    card.className = `lobby-player-card${player ? '' : ' empty-slot'}`;
+    card.className = `lobby-player-card${player ? (player.isAi ? ' ai-slot' : '') : ' empty-slot'}`;
 
     const dot = document.createElement('span');
     dot.className = `lobby-team-dot s${slot}`;
     card.appendChild(dot);
 
-    const isMe = player && player.id === lobby.myId;
+    const isMe = !renderedMyInput && player && !player.isAi && (player.id === lobby.myId || (canManageSlots && slot === 0));
+    if (isMe) renderedMyInput = true;
     if (player && isMe) {
       const inp = document.createElement('input');
       inp.className = 'lobby-name-input';
@@ -319,25 +375,69 @@ function renderLobbyRoster() {
           if (typeof selStart === 'number') inp.setSelectionRange(selStart, selStart);
         });
       }
+
+      const readyBtn = document.createElement('button');
+      readyBtn.type = 'button';
+      readyBtn.className = `lobby-ready-badge clickable ${player.ready ? 'ready' : 'waiting'}`;
+      readyBtn.title = 'Click to toggle Ready';
+      readyBtn.textContent = player.ready ? 'Ready ✓' : 'Not Ready';
+      readyBtn.addEventListener('click', toggleMyReady);
+      card.appendChild(readyBtn);
+    } else if (player && player.isAi) {
+      const nameSpan = document.createElement('span');
+      nameSpan.className = 'lobby-slot-label';
+      nameSpan.textContent = 'AI';
+      card.appendChild(nameSpan);
+
+      const diff = player.aiDiff || 'normal';
+      const diffBtn = document.createElement('button');
+      diffBtn.type = 'button';
+      diffBtn.className = `lobby-ai-diff-chip diff-${diff}`;
+      diffBtn.textContent = diff.charAt(0).toUpperCase() + diff.slice(1);
+      diffBtn.title = canManageSlots ? 'Click to change AI difficulty' : 'AI Difficulty';
+      diffBtn.disabled = !canManageSlots;
+      if (canManageSlots) diffBtn.addEventListener('click', () => cycleAiSlotDiff(slot));
+      card.appendChild(diffBtn);
+
+      if (canManageSlots) {
+        const rmBtn = document.createElement('button');
+        rmBtn.type = 'button';
+        rmBtn.className = 'lobby-slot-remove';
+        rmBtn.title = 'Remove AI';
+        rmBtn.textContent = '✕';
+        rmBtn.addEventListener('click', () => removeAiFromSlot(slot));
+        card.appendChild(rmBtn);
+      }
+    } else if (player) {
+      const nameSpan = document.createElement('span');
+      nameSpan.className = 'lobby-slot-label';
+      nameSpan.textContent = player.name;
+      card.appendChild(nameSpan);
+
+      const badge = document.createElement('div');
+      badge.className = `lobby-ready-badge ${player.ready ? 'ready' : 'waiting'}`;
+      badge.textContent = player.ready ? 'Ready ✓' : 'Not Ready';
+      card.appendChild(badge);
     } else {
       const nameSpan = document.createElement('span');
-      nameSpan.className = 'lobby-name-input';
-      nameSpan.style.border = 'none';
-      nameSpan.style.background = 'transparent';
-      nameSpan.style.color = player ? '#f1f5f9' : 'rgba(148,163,184,0.65)';
-      nameSpan.textContent = player ? player.name : 'Open Slot';
+      nameSpan.className = 'lobby-slot-label muted';
+      nameSpan.textContent = 'Open Slot';
       card.appendChild(nameSpan);
-    }
 
-    const badge = document.createElement('div');
-    if (!player) {
-      badge.className = 'lobby-ready-badge empty';
-      badge.textContent = 'Open';
-    } else {
-      badge.className = `lobby-ready-badge ${player.ready ? 'ready' : 'waiting'}`;
-      badge.textContent = player.ready ? 'Ready' : 'Not Ready';
+      if (canManageSlots) {
+        const addBtn = document.createElement('button');
+        addBtn.type = 'button';
+        addBtn.className = 'lobby-add-ai-btn';
+        addBtn.textContent = '+ Add AI';
+        addBtn.addEventListener('click', () => addAiToSlot(slot));
+        card.appendChild(addBtn);
+      } else {
+        const badge = document.createElement('div');
+        badge.className = 'lobby-ready-badge empty';
+        badge.textContent = 'Open';
+        card.appendChild(badge);
+      }
     }
-    card.appendChild(badge);
     lobbyPlayersRoster.appendChild(card);
   }
 }
@@ -453,16 +553,25 @@ const net = new MultiplayerManager({
     if (lobbyStatusLine && lobby.mode === 'online') lobbyStatusLine.textContent = status;
   },
   onHostReady: (peerId) => {
+    const existingAi = lobby.players.filter((p) => p.isAi);
     lobby.myId = peerId;
-    lobby.myName = 'Player 1';
-    lobby.myReady = false;
-    lobby.players = [{ id: peerId, slot: 0, name: lobby.myName, ready: false, faction: 'PLAYER' }];
+    lobby.players = [
+      { id: peerId, slot: 0, name: lobby.myName || 'Player 1', ready: lobby.myReady, faction: 'PLAYER' },
+      ...existingAi,
+    ];
     renderLobbyUI();
   },
   onGuestJoined: (peerId) => {
+    if (lobby.players.some((p) => p.id === peerId)) return;
     sound.buildComplete();
-    const slot = getNextOpenSlot();
-    if (slot === -1) return;
+    let slot = getNextOpenSlot();
+    if (slot === -1) {
+      // Make room for a real friend by replacing the last AI slot if needed
+      const lastAi = [...lobby.players].reverse().find((p) => p.isAi);
+      if (!lastAi) return;
+      slot = lastAi.slot;
+      lobby.players = lobby.players.filter((p) => p.id !== lastAi.id);
+    }
     const faction = slot % 2 === 0 ? 'PLAYER' : 'ENEMY';
     const name = `Player ${slot + 1}`;
     lobby.players.push({ id: peerId, slot, name, ready: false, faction });
@@ -486,8 +595,10 @@ const net = new MultiplayerManager({
   onConnectedToHost: (peerId) => {
     sound.buildComplete();
     lobby.myId = peerId;
-    lobby.myReady = false;
     appendLobbyChat('', 'Joined lobby! Click READY when set.', true);
+    if (lobby.myReady) {
+      net.send({ type: 'playerUpdate', name: lobby.myName, ready: true });
+    }
     renderLobbyUI();
   },
   onDisconnected: () => {
@@ -614,18 +725,7 @@ lobbyMapPills.forEach((pill) => {
   });
 });
 
-btnLobbyReady?.addEventListener('click', () => {
-  const me = lobby.players.find((p) => p.id === lobby.myId);
-  lobby.myReady = !lobby.myReady;
-  if (me) me.ready = lobby.myReady;
-  if (net.role === 'HOST') {
-    broadcastLobbyState();
-  } else {
-    net.send({ type: 'playerUpdate', name: lobby.myName, ready: lobby.myReady });
-  }
-  sound.selectPop(true);
-  renderLobbyUI();
-});
+btnLobbyReady?.addEventListener('click', toggleMyReady);
 
 btnLobbyStart?.addEventListener('click', () => {
   if (lobby.mode === 'ai') {
@@ -636,20 +736,38 @@ btnLobbyStart?.addEventListener('click', () => {
     startMatch(lobby.mapId, 'jason_schmidt', { aiDifficulty: lobby.aiDifficulty });
     return;
   }
+  const canHost = net.role === 'HOST' || net.role === 'SOLO';
   const everyoneReady = lobby.players.length >= 2 && lobby.players.every((p) => p.ready);
-  if (net.role !== 'HOST' || !everyoneReady) return;
+  if (!canHost || !everyoneReady) return;
+
+  const aiSlots = lobby.players.filter((p) => p.isAi);
+  const humanGuests = lobby.players.filter((p) => !p.isAi && p.id !== lobby.myId);
+  const rank = { easy: 0, normal: 1, hard: 2 };
+  const topAiDiff = aiSlots.reduce(
+    (best, p) => ((rank[p.aiDiff] ?? 1) > (rank[best] ?? 1) ? p.aiDiff : best),
+    aiSlots[0]?.aiDiff || 'normal'
+  );
+
   lobby.active = false;
   lobbyModal?.classList.add('hidden');
   document.getElementById('map-modal')?.classList.add('hidden');
+
+  if (humanGuests.length === 0) {
+    net.disconnect();
+    startMatch(lobby.mapId, 'jason_schmidt', { aiDifficulty: topAiDiff });
+    return;
+  }
+
+  const hasEnemyAi = aiSlots.some((p) => p.faction === 'ENEMY');
   startMatch(lobby.mapId, 'jason_schmidt', {
     localFaction: 'PLAYER',
     isMultiplayer: true,
     isGuest: false,
+    hasEnemyAi,
+    aiDifficulty: topAiDiff,
   });
-  for (const p of lobby.players) {
-    if (p.id !== lobby.myId) {
-      net.sendTo(p.id, { type: 'startMatch', mapId: lobby.mapId, faction: p.faction });
-    }
+  for (const p of humanGuests) {
+    net.sendTo(p.id, { type: 'startMatch', mapId: lobby.mapId, faction: p.faction });
   }
 });
 
@@ -745,7 +863,7 @@ function startMatch(mapId = 'monrovia', heroId = 'jason_schmidt', netOpts = {}) 
     netOpts
   );
 
-  ai = world.isMultiplayer ? null : new EnemyAI(world, netOpts.aiDifficulty || 'normal');
+  ai = !world.isMultiplayer || netOpts.hasEnemyAi ? new EnemyAI(world, netOpts.aiDifficulty || 'normal') : null;
 
   if (!hud) {
     hud = new HUDController(world, cameraCtrl, null, (mId, hId) => startMatch(mId, hId));
