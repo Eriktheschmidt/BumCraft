@@ -184,21 +184,16 @@ if (chatWrapEl && chatInputEl) {
 
 let netSyncTimer = 0;
 
-// WebRTC PeerJS 2-Player Online Lobby (Host/Join, Ready Sync, Map Sync & Press-Enter Lobby Chat!)
+// Zero-Code 4-Player Shared Lobby (Auto-Join, Live Roster, Ready Sync, Map Crossfade, AI Rage & Press-Enter Chat!)
 const mpStatusEl = document.getElementById('mp-status');
-const btnHostMp = document.getElementById('btn-host-mp');
-const btnJoinMp = document.getElementById('btn-join-mp');
-const joinRoomInput = document.getElementById('join-room-input');
 const lobbyModal = document.getElementById('lobby-modal');
 const lobbyBgA = document.getElementById('lobby-bg-a');
 const lobbyBgB = document.getElementById('lobby-bg-b');
 const lobbyStatusLine = document.getElementById('lobby-status-line');
 const lobbyOnlineControls = document.getElementById('lobby-online-controls');
 const lobbyOnlineBody = document.getElementById('lobby-online-body');
-const lobbyRoomCodeEl = document.getElementById('lobby-room-code');
+const lobbyPlayerCountEl = document.getElementById('lobby-player-count');
 const btnCopyInvite = document.getElementById('btn-copy-invite');
-const lobbyJoinInput = document.getElementById('lobby-join-input');
-const btnLobbyJoin = document.getElementById('btn-lobby-join');
 const btnLeaveLobby = document.getElementById('btn-leave-lobby');
 const tabLobbyOnline = document.getElementById('tab-lobby-online');
 const tabLobbyAi = document.getElementById('tab-lobby-ai');
@@ -209,10 +204,7 @@ const lobbyAiBadge = document.getElementById('lobby-ai-badge');
 const lobbyAiTagline = document.getElementById('lobby-ai-tagline');
 const lobbyDiffPills = Array.from(document.querySelectorAll('.lobby-diff-pill'));
 const lobbyMapPills = Array.from(document.querySelectorAll('.lobby-map-pill'));
-const lobbyP1Name = document.getElementById('lobby-p1-name');
-const lobbyP2Name = document.getElementById('lobby-p2-name');
-const lobbyP1ReadyEl = document.getElementById('lobby-p1-ready');
-const lobbyP2ReadyEl = document.getElementById('lobby-p2-ready');
+const lobbyPlayersRoster = document.getElementById('lobby-players-roster');
 const lobbyChatLog = document.getElementById('lobby-chat-log');
 const lobbyChatInput = document.getElementById('lobby-chat-input');
 const btnLobbySend = document.getElementById('btn-lobby-send');
@@ -231,7 +223,6 @@ const AI_DIFF_META = {
   hard: { img: './assets/ai-hard.jpg', badge: 'HARD', tagline: 'Unhinged alley apocalypse' },
 };
 
-// Preload all lobby backgrounds and AI aggression portraits for instant crossfade
 [...Object.values(LOBBY_MAP_BG), ...Object.values(AI_DIFF_META).map((m) => m.img)].forEach((src) => {
   const im = new Image();
   im.src = src;
@@ -256,14 +247,15 @@ const lobby = {
   mode: 'online', // 'online' | 'ai'
   aiDifficulty: 'normal',
   mapId: 'monrovia',
-  hostName: 'Player 1',
-  guestName: 'Player 2',
-  guestConnected: false,
-  hostReady: false,
-  guestReady: false,
+  myId: 'host',
+  myName: 'Player 1',
+  myReady: false,
+  players: [
+    { id: 'host', slot: 0, name: 'Player 1', ready: false, faction: 'PLAYER' },
+  ],
 };
 
-function appendLobbyChat(sender, text, isSys = false) {
+function appendLobbyChat(senderName, text, isSys = false, slot = 0) {
   if (!lobbyChatLog || !text) return;
   const div = document.createElement('div');
   div.className = `lobby-chat-msg${isSys ? ' sys' : ''}`;
@@ -271,8 +263,8 @@ function appendLobbyChat(sender, text, isSys = false) {
     div.textContent = text;
   } else {
     const span = document.createElement('span');
-    span.className = sender === 'HOST' ? 'chat-sender-p1' : 'chat-sender-p2';
-    span.textContent = `${sender === 'HOST' ? lobby.hostName : lobby.guestName}: `;
+    span.className = slot % 2 === 0 ? 'chat-sender-p1' : 'chat-sender-p2';
+    span.textContent = `${senderName}: `;
     div.appendChild(span);
     div.appendChild(document.createTextNode(text));
   }
@@ -280,19 +272,91 @@ function appendLobbyChat(sender, text, isSys = false) {
   lobbyChatLog.scrollTop = lobbyChatLog.scrollHeight;
 }
 
+function getNextOpenSlot() {
+  const used = new Set(lobby.players.map((p) => p.slot));
+  for (let s = 0; s < 4; s++) {
+    if (!used.has(s)) return s;
+  }
+  return -1;
+}
+
+function renderLobbyRoster() {
+  if (!lobbyPlayersRoster) return;
+  const focusedId = document.activeElement?.dataset?.playerId || null;
+  const selStart = document.activeElement?.selectionStart;
+  lobbyPlayersRoster.innerHTML = '';
+
+  for (let slot = 0; slot < 4; slot++) {
+    const player = lobby.players.find((p) => p.slot === slot);
+    const card = document.createElement('div');
+    card.className = `lobby-player-card${player ? '' : ' empty-slot'}`;
+
+    const dot = document.createElement('span');
+    dot.className = `lobby-team-dot s${slot}`;
+    card.appendChild(dot);
+
+    const isMe = player && player.id === lobby.myId;
+    if (player && isMe) {
+      const inp = document.createElement('input');
+      inp.className = 'lobby-name-input';
+      inp.type = 'text';
+      inp.maxLength = 16;
+      inp.value = player.name;
+      inp.dataset.playerId = player.id;
+      inp.addEventListener('input', () => {
+        lobby.myName = inp.value.trim() || `Player ${slot + 1}`;
+        player.name = lobby.myName;
+        if (net.role === 'HOST') {
+          broadcastLobbyState();
+        } else {
+          net.send({ type: 'playerUpdate', name: lobby.myName, ready: lobby.myReady });
+        }
+      });
+      card.appendChild(inp);
+      if (focusedId === player.id) {
+        requestAnimationFrame(() => {
+          inp.focus();
+          if (typeof selStart === 'number') inp.setSelectionRange(selStart, selStart);
+        });
+      }
+    } else {
+      const nameSpan = document.createElement('span');
+      nameSpan.className = 'lobby-name-input';
+      nameSpan.style.border = 'none';
+      nameSpan.style.background = 'transparent';
+      nameSpan.style.color = player ? '#f1f5f9' : 'rgba(148,163,184,0.65)';
+      nameSpan.textContent = player ? player.name : 'Open Slot';
+      card.appendChild(nameSpan);
+    }
+
+    const badge = document.createElement('div');
+    if (!player) {
+      badge.className = 'lobby-ready-badge empty';
+      badge.textContent = 'Open';
+    } else {
+      badge.className = `lobby-ready-badge ${player.ready ? 'ready' : 'waiting'}`;
+      badge.textContent = player.ready ? 'Ready' : 'Not Ready';
+    }
+    card.appendChild(badge);
+    lobbyPlayersRoster.appendChild(card);
+  }
+}
+
 function renderLobbyUI() {
   const isAi = lobby.mode === 'ai';
-  const isHost = isAi || net.role === 'HOST';
+  const isHost = isAi || net.role === 'HOST' || net.role === 'SOLO';
 
   updateLobbyBackground(lobby.mapId);
 
   tabLobbyOnline?.classList.toggle('active', !isAi);
   tabLobbyAi?.classList.toggle('active', isAi);
-  lobbyOnlineControls?.classList.toggle('hidden', isAi || net.role === 'GUEST');
+  lobbyOnlineControls?.classList.toggle('hidden', isAi);
   lobbyOnlineBody?.classList.toggle('hidden', isAi);
   lobbyAiDiffWrap?.classList.toggle('hidden', !isAi);
 
-  if (lobbyRoomCodeEl) lobbyRoomCodeEl.textContent = net.roomId || '---';
+  if (lobbyPlayerCountEl) {
+    lobbyPlayerCountEl.textContent = `${lobby.players.length} / 4 Players`;
+  }
 
   lobbyMapPills.forEach((pill) => {
     pill.classList.toggle('selected', pill.dataset.map === lobby.mapId);
@@ -310,34 +374,12 @@ function renderLobbyUI() {
     if (lobbyAiBadge) lobbyAiBadge.textContent = meta.badge;
     if (lobbyAiTagline) lobbyAiTagline.textContent = meta.tagline;
     if (lobbyStatusLine) lobbyStatusLine.textContent = '';
+  } else {
+    renderLobbyRoster();
   }
 
-  if (lobbyP1Name) {
-    if (document.activeElement !== lobbyP1Name) lobbyP1Name.value = lobby.hostName;
-    lobbyP1Name.disabled = !isHost;
-  }
-  if (lobbyP2Name) {
-    if (document.activeElement !== lobbyP2Name) {
-      lobbyP2Name.value = lobby.guestConnected ? lobby.guestName : 'Waiting...';
-    }
-    lobbyP2Name.disabled = isHost || !lobby.guestConnected;
-  }
-
-  if (lobbyP1ReadyEl) {
-    lobbyP1ReadyEl.className = `lobby-ready-badge ${lobby.hostReady ? 'ready' : 'waiting'}`;
-    lobbyP1ReadyEl.textContent = lobby.hostReady ? 'Ready' : 'Not Ready';
-  }
-  if (lobbyP2ReadyEl) {
-    if (!lobby.guestConnected) {
-      lobbyP2ReadyEl.className = 'lobby-ready-badge empty';
-      lobbyP2ReadyEl.textContent = 'Waiting';
-    } else {
-      lobbyP2ReadyEl.className = `lobby-ready-badge ${lobby.guestReady ? 'ready' : 'waiting'}`;
-      lobbyP2ReadyEl.textContent = lobby.guestReady ? 'Ready' : 'Not Ready';
-    }
-  }
-
-  const myReady = isHost ? lobby.hostReady : lobby.guestReady;
+  const me = lobby.players.find((p) => p.id === lobby.myId);
+  const myReady = me ? me.ready : lobby.myReady;
   if (btnLobbyReady) {
     btnLobbyReady.classList.toggle('hidden', isAi);
     btnLobbyReady.classList.toggle('is-ready', myReady);
@@ -349,114 +391,152 @@ function renderLobbyUI() {
       btnLobbyStart.disabled = false;
       btnLobbyStart.textContent = 'START GAME';
     } else {
-      const canStart = isHost && lobby.guestConnected && lobby.hostReady && lobby.guestReady;
-      btnLobbyStart.disabled = !canStart;
-      btnLobbyStart.textContent = canStart ? 'START GAME' : 'START GAME';
+      const everyoneReady = lobby.players.length >= 2 && lobby.players.every((p) => p.ready);
+      btnLobbyStart.disabled = !everyoneReady;
+      btnLobbyStart.textContent = 'START GAME';
     }
   }
 }
 
 function broadcastLobbyState() {
-  if (net.role === 'HOST' && net.connected) {
+  if (net.role === 'HOST') {
     net.send({
       type: 'lobbyState',
       mapId: lobby.mapId,
-      hostName: lobby.hostName,
-      guestName: lobby.guestName,
-      hostReady: lobby.hostReady,
-      guestReady: lobby.guestReady,
-      guestConnected: lobby.guestConnected,
+      players: lobby.players,
     });
   }
 }
 
-function openLobbyModal(role, mode = 'online') {
+function openLobbyModal(mode = 'online') {
   lobby.active = true;
   lobby.mode = mode;
   lobby.mapId = hud ? hud.selectedMapId : lobby.mapId;
-  lobby.hostReady = false;
-  lobby.guestReady = false;
-  lobby.guestConnected = role === 'GUEST';
+  lobby.myReady = false;
   document.getElementById('map-modal')?.classList.add('hidden');
   lobbyModal?.classList.remove('hidden');
-  if (lobbyChatLog) lobbyChatLog.innerHTML = '';
-  if (mode === 'online') {
-    appendLobbyChat('', role === 'HOST' ? 'Copy Invite Link to invite a friend.' : 'Connecting...', true);
+  if (lobbyChatLog && lobbyChatLog.children.length === 0 && mode === 'online') {
+    appendLobbyChat('', 'Send friends the BumCraft link — they join automatically.', true);
   }
   renderLobbyUI();
 }
 
 function closeLobbyModal() {
   lobby.active = false;
-  lobby.guestConnected = false;
-  lobby.hostReady = false;
-  lobby.guestReady = false;
   lobbyModal?.classList.add('hidden');
   net.disconnect();
 }
 
-window.openBumCraftLobby = () => {
-  openLobbyModal('HOST', lobby.mode || 'online');
-  if (lobby.mode === 'online' && !net.roomId) {
-    net.hostRoom(lobby.mapId).then(() => renderLobbyUI());
+window.openBumCraftLobby = (fromQuit = false) => {
+  if (fromQuit) {
+    net.disconnect();
+    const cleanUrl = new URL(window.location.href);
+    cleanUrl.searchParams.delete('room');
+    cleanUrl.searchParams.delete('map');
+    window.history.replaceState({}, '', cleanUrl.toString());
+  }
+  btnLeaveLobby?.classList.toggle('hidden', fromQuit);
+  openLobbyModal(lobby.mode || 'online');
+  if (lobby.mode === 'online' && net.role === 'SOLO') {
+    net.connectSharedLobby().then(() => renderLobbyUI());
   }
 };
+
+document.getElementById('btn-quit-lobby')?.addEventListener('click', () => {
+  sound.click();
+  window.openBumCraftLobby(true);
+});
 
 const net = new MultiplayerManager({
   onStatus: (status) => {
     if (mpStatusEl) mpStatusEl.textContent = status;
     if (lobbyStatusLine && lobby.mode === 'online') lobbyStatusLine.textContent = status;
   },
-  onPeerConnected: (role) => {
+  onHostReady: (peerId) => {
+    lobby.myId = peerId;
+    lobby.myName = 'Player 1';
+    lobby.myReady = false;
+    lobby.players = [{ id: peerId, slot: 0, name: lobby.myName, ready: false, faction: 'PLAYER' }];
+    renderLobbyUI();
+  },
+  onGuestJoined: (peerId) => {
     sound.buildComplete();
-    if (role === 'HOST') {
-      lobby.guestConnected = true;
-      lobby.guestReady = false;
-      appendLobbyChat('', 'Player 2 joined.', true);
-      renderLobbyUI();
-      broadcastLobbyState();
-    } else if (role === 'GUEST') {
-      lobby.guestConnected = true;
-      appendLobbyChat('', 'Connected! Click READY to start.', true);
-      net.send({ type: 'guestUpdate', name: lobby.guestName, ready: lobby.guestReady });
-      renderLobbyUI();
+    const slot = getNextOpenSlot();
+    if (slot === -1) return;
+    const faction = slot % 2 === 0 ? 'PLAYER' : 'ENEMY';
+    const name = `Player ${slot + 1}`;
+    lobby.players.push({ id: peerId, slot, name, ready: false, faction });
+    appendLobbyChat('', `${name} joined the lobby.`, true);
+    renderLobbyUI();
+    broadcastLobbyState();
+  },
+  onGuestLeft: (peerId) => {
+    const leaving = lobby.players.find((p) => p.id === peerId);
+    lobby.players = lobby.players.filter((p) => p.id !== peerId);
+    if (leaving) {
+      if (lobby.active) {
+        appendLobbyChat('', `${leaving.name} left.`, true);
+        renderLobbyUI();
+        broadcastLobbyState();
+      } else {
+        hud?.pushAlert(`${leaving.name} disconnected.`, 'danger');
+      }
     }
   },
-  onPeerDisconnected: () => {
+  onConnectedToHost: (peerId) => {
+    sound.buildComplete();
+    lobby.myId = peerId;
+    lobby.myReady = false;
+    appendLobbyChat('', 'Joined lobby! Click READY when set.', true);
+    renderLobbyUI();
+  },
+  onDisconnected: () => {
     if (lobby.active) {
-      lobby.guestConnected = false;
-      lobby.guestReady = false;
-      appendLobbyChat('', 'Player 2 left.', true);
-      renderLobbyUI();
+      appendLobbyChat('', 'Host left — reconnecting...', true);
+      net.connectSharedLobby().then(() => renderLobbyUI());
     } else {
-      hud?.pushAlert('Player 2 disconnected.', 'danger');
+      hud?.pushAlert('Disconnected from Host.', 'danger');
     }
   },
-  onMessage: (msg) => {
+  onMessage: (msg, fromPeerId) => {
     if (!msg) return;
-    if (msg.type === 'lobbyState' && net.role === 'GUEST') {
+    if (msg.type === 'lobbyFull') {
+      appendLobbyChat('', 'Lobby is full (4/4 players).', true);
+    } else if (msg.type === 'lobbyState' && net.role === 'GUEST') {
       lobby.mapId = msg.mapId || lobby.mapId;
-      lobby.hostName = msg.hostName || lobby.hostName;
-      lobby.guestName = msg.guestName || lobby.guestName;
-      lobby.hostReady = !!msg.hostReady;
-      lobby.guestReady = !!msg.guestReady;
-      lobby.guestConnected = true;
+      if (Array.isArray(msg.players)) {
+        lobby.players = msg.players;
+        const me = lobby.players.find((p) => p.id === lobby.myId);
+        if (me) {
+          lobby.myName = me.name;
+          lobby.myReady = me.ready;
+        }
+      }
       renderLobbyUI();
-    } else if (msg.type === 'guestUpdate' && net.role === 'HOST') {
-      if (msg.name) lobby.guestName = msg.name;
-      lobby.guestReady = !!msg.ready;
-      sound.click();
-      renderLobbyUI();
-      broadcastLobbyState();
+    } else if (msg.type === 'playerUpdate' && net.role === 'HOST') {
+      const p = lobby.players.find((pl) => pl.id === fromPeerId);
+      if (p) {
+        if (msg.name) p.name = msg.name;
+        p.ready = !!msg.ready;
+        sound.click();
+        renderLobbyUI();
+        broadcastLobbyState();
+      }
     } else if (msg.type === 'lobbyChat' && msg.text) {
-      appendLobbyChat(msg.sender || 'GUEST', msg.text);
+      appendLobbyChat(msg.senderName || 'Player', msg.text, false, msg.slot || 0);
       sound.click();
-    } else if (msg.type === 'start2p') {
+      // Host relays guest chat to all other guests!
+      if (net.role === 'HOST') {
+        for (const pid of net.conns.keys()) {
+          if (pid !== fromPeerId) net.sendTo(pid, msg);
+        }
+      }
+    } else if (msg.type === 'startMatch') {
       lobby.active = false;
       lobbyModal?.classList.add('hidden');
       document.getElementById('map-modal')?.classList.add('hidden');
       startMatch(msg.mapId || 'monrovia', 'jason_schmidt', {
-        localFaction: 'ENEMY',
+        localFaction: msg.faction || 'ENEMY',
         isMultiplayer: true,
         isGuest: true,
       });
@@ -464,34 +544,22 @@ const net = new MultiplayerManager({
       world.applySnapshot(msg);
       hud?.markDirty();
     } else if (msg.type === 'cmd' && world && !world.isGuest) {
-      world.applyRemoteCommand('ENEMY', msg);
+      const sender = lobby.players.find((p) => p.id === fromPeerId);
+      world.applyRemoteCommand(sender?.faction || 'ENEMY', msg);
     } else if (msg.type === 'chat' && msg.text) {
       appendChatMessage(msg.sender || 'ENEMY', msg.text);
       sound.click();
+      if (net.role === 'HOST') {
+        for (const pid of net.conns.keys()) {
+          if (pid !== fromPeerId) net.sendTo(pid, msg);
+        }
+      }
     }
   },
 });
 
-btnHostMp?.addEventListener('click', async () => {
-  openLobbyModal('HOST');
-  const ok = await net.hostRoom(lobby.mapId);
-  if (ok) renderLobbyUI();
-});
-
-btnJoinMp?.addEventListener('click', async () => {
-  const code = joinRoomInput?.value.trim();
-  if (!code) {
-    if (mpStatusEl) mpStatusEl.textContent = 'Enter room code';
-    sound.error();
-    return;
-  }
-  openLobbyModal('GUEST');
-  await net.joinRoom(code);
-  renderLobbyUI();
-});
-
 btnCopyInvite?.addEventListener('click', async () => {
-  const url = net.getInviteUrl(lobby.mapId);
+  const url = net.getShareUrl();
   try {
     await navigator.clipboard.writeText(url);
     const prev = btnCopyInvite.textContent;
@@ -499,7 +567,7 @@ btnCopyInvite?.addEventListener('click', async () => {
     setTimeout(() => {
       if (btnCopyInvite) btnCopyInvite.textContent = prev;
     }, 1800);
-    appendLobbyChat('', 'Invite link copied!', true);
+    appendLobbyChat('', 'Game link copied! Anyone who opens it joins right in.', true);
   } catch {
     appendLobbyChat('', url, true);
   }
@@ -510,29 +578,12 @@ btnLeaveLobby?.addEventListener('click', () => {
   closeLobbyModal();
 });
 
-btnLobbyJoin?.addEventListener('click', async () => {
-  const code = lobbyJoinInput?.value.trim();
-  if (!code) {
-    if (lobbyStatusLine) lobbyStatusLine.textContent = 'Enter a room code first';
-    sound.error();
-    return;
-  }
-  net.disconnect();
-  lobby.mode = 'online';
-  lobby.hostReady = false;
-  lobby.guestReady = false;
-  lobby.guestConnected = true;
-  appendLobbyChat('', `Joining ${code}...`, true);
-  await net.joinRoom(code);
-  renderLobbyUI();
-});
-
 tabLobbyOnline?.addEventListener('click', async () => {
   if (lobby.mode === 'online') return;
   lobby.mode = 'online';
   sound.click();
-  if (!net.roomId && net.role === 'SOLO') {
-    await net.hostRoom(lobby.mapId);
+  if (net.role === 'SOLO') {
+    await net.connectSharedLobby();
   }
   renderLobbyUI();
 });
@@ -554,7 +605,7 @@ lobbyDiffPills.forEach((pill) => {
 
 lobbyMapPills.forEach((pill) => {
   pill.addEventListener('click', () => {
-    if (lobby.mode !== 'ai' && net.role !== 'HOST') return;
+    if (lobby.mode !== 'ai' && net.role !== 'HOST' && net.role !== 'SOLO') return;
     lobby.mapId = pill.dataset.map;
     if (hud) hud.selectedMapId = lobby.mapId;
     sound.click();
@@ -563,23 +614,14 @@ lobbyMapPills.forEach((pill) => {
   });
 });
 
-lobbyP1Name?.addEventListener('input', () => {
-  lobby.hostName = lobbyP1Name.value.trim() || 'Player 1';
-  broadcastLobbyState();
-});
-
-lobbyP2Name?.addEventListener('input', () => {
-  lobby.guestName = lobbyP2Name.value.trim() || 'Player 2';
-  net.send({ type: 'guestUpdate', name: lobby.guestName, ready: lobby.guestReady });
-});
-
 btnLobbyReady?.addEventListener('click', () => {
+  const me = lobby.players.find((p) => p.id === lobby.myId);
+  lobby.myReady = !lobby.myReady;
+  if (me) me.ready = lobby.myReady;
   if (net.role === 'HOST') {
-    lobby.hostReady = !lobby.hostReady;
     broadcastLobbyState();
   } else {
-    lobby.guestReady = !lobby.guestReady;
-    net.send({ type: 'guestUpdate', name: lobby.guestName, ready: lobby.guestReady });
+    net.send({ type: 'playerUpdate', name: lobby.myName, ready: lobby.myReady });
   }
   sound.selectPop(true);
   renderLobbyUI();
@@ -594,7 +636,8 @@ btnLobbyStart?.addEventListener('click', () => {
     startMatch(lobby.mapId, 'jason_schmidt', { aiDifficulty: lobby.aiDifficulty });
     return;
   }
-  if (net.role !== 'HOST' || !lobby.guestConnected || !lobby.hostReady || !lobby.guestReady) return;
+  const everyoneReady = lobby.players.length >= 2 && lobby.players.every((p) => p.ready);
+  if (net.role !== 'HOST' || !everyoneReady) return;
   lobby.active = false;
   lobbyModal?.classList.add('hidden');
   document.getElementById('map-modal')?.classList.add('hidden');
@@ -603,7 +646,11 @@ btnLobbyStart?.addEventListener('click', () => {
     isMultiplayer: true,
     isGuest: false,
   });
-  net.send({ type: 'start2p', mapId: lobby.mapId });
+  for (const p of lobby.players) {
+    if (p.id !== lobby.myId) {
+      net.sendTo(p.id, { type: 'startMatch', mapId: lobby.mapId, faction: p.faction });
+    }
+  }
 });
 
 function sendLobbyChatMessage() {
@@ -611,10 +658,12 @@ function sendLobbyChatMessage() {
   const text = lobbyChatInput.value.trim();
   lobbyChatInput.value = '';
   if (!text) return;
-  const sender = net.role === 'HOST' ? 'HOST' : 'GUEST';
-  appendLobbyChat(sender, text);
+  const me = lobby.players.find((p) => p.id === lobby.myId);
+  const senderName = me?.name || lobby.myName;
+  const slot = me?.slot || 0;
+  appendLobbyChat(senderName, text, false, slot);
   sound.click();
-  net.send({ type: 'lobbyChat', sender, text });
+  net.send({ type: 'lobbyChat', senderName, slot, text });
 }
 
 btnLobbySend?.addEventListener('click', sendLobbyChatMessage);
@@ -739,22 +788,15 @@ window.addEventListener('resize', () => {
   cameraCtrl.setAspect(w / h);
 });
 
-// Check URL params for Telegram Invite Room (?room=...&map=...)
+// Auto-join the zero-code shared BumCraft Lobby immediately on load!
 const params = new URLSearchParams(window.location.search);
 const initialMap = MAPS[params.get('map')] ? params.get('map') : 'monrovia';
 startMatch(initialMap, 'jason_schmidt');
 
-if (params.get('room')) {
-  hud.selectedMapId = initialMap;
-  lobby.mapId = initialMap;
-  openLobbyModal('GUEST', 'online');
-  net.joinRoom(params.get('room'));
-} else {
-  hud.selectedMapId = initialMap;
-  lobby.mapId = initialMap;
-  openLobbyModal('HOST', 'online');
-  net.hostRoom(lobby.mapId).then(() => renderLobbyUI());
-}
+hud.selectedMapId = initialMap;
+lobby.mapId = initialMap;
+openLobbyModal('online');
+net.connectSharedLobby(params.get('room') || null).then(() => renderLobbyUI());
 
 // Main 60fps Game Loop
 let lastTime = performance.now();
@@ -764,30 +806,32 @@ function animate(now) {
   lastTime = now;
 
   if (world && terrain) {
-    cameraCtrl.update(dt, (x, z) => terrain.getHeight(x, z));
-    if (world.isGuest) {
-      world.updateVFX(dt);
-      world.physics?.update(dt, world.buildings);
-      world.fogTimer += dt;
-      if (world.fogTimer >= 0.16) {
-        world.fogTimer = 0;
-        world.updateFog();
-      }
-    } else {
-      world.update(dt, sunLight, ambientLight);
-      if (ai) ai.update(dt);
-      if (world.isMultiplayer && net.connected) {
-        netSyncTimer += dt;
-        if (netSyncTimer >= 0.066) {
-          netSyncTimer = 0;
-          net.send(world.serializeSnapshot());
+    if (!lobby.active) {
+      cameraCtrl.update(dt, (x, z) => terrain.getHeight(x, z));
+      if (world.isGuest) {
+        world.updateVFX(dt);
+        world.physics?.update(dt, world.buildings);
+        world.fogTimer += dt;
+        if (world.fogTimer >= 0.16) {
+          world.fogTimer = 0;
+          world.updateFog();
+        }
+      } else {
+        world.update(dt, sunLight, ambientLight);
+        if (ai) ai.update(dt);
+        if (world.isMultiplayer && net.connected) {
+          netSyncTimer += dt;
+          if (netSyncTimer >= 0.066) {
+            netSyncTimer = 0;
+            net.send(world.serializeSnapshot());
+          }
         }
       }
+      updateAtmosphere(world.dayTime, world.mapConfig, cameraCtrl.target);
+      terrain.update(dt, world.dayTime);
+      world.updateScreenOverlays(cameraCtrl.camera, input.altPressed);
+      hud.update(now);
     }
-    updateAtmosphere(world.dayTime, world.mapConfig, cameraCtrl.target);
-    terrain.update(dt, world.dayTime);
-    world.updateScreenOverlays(cameraCtrl.camera, input.altPressed);
-    hud.update(now);
   }
 
   if (ultraGfx) {

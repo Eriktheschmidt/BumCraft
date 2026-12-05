@@ -29,6 +29,7 @@
       <button id="btn-maps" class="top-btn" title="Switch Map or Online Match">🗺️ <span id="current-map-label">Skid Row, CA</span></button>
       <button id="btn-mute" class="top-btn top-icon-btn" title="Toggle Audio">🔊</button>
       <button id="btn-hotkeys" class="top-btn top-icon-btn" title="Hotkeys & Controls (F10)">?</button>
+      <button id="btn-quit-lobby" class="top-btn top-quit-btn" title="Quit Game &amp; Return to Lobby">Quit</button>
     </div>
 
     <div class="top-center">
@@ -213,51 +214,91 @@
     </div>
   </div>
 
-  <!-- Seamless Full-Bleed BumCraft Lobby (Dynamic Map Backgrounds + AI Aggression Preview + 2P Invite & Chat) -->
+  <!-- Open-Canvas Full-Bleed BumCraft Lobby (Unobstructed Artwork + Bold Graphic Logo + Sleek Bottom Dock) -->
   <div id="lobby-modal" class="modal lobby-backdrop hidden">
     <div id="lobby-bg-a" class="lobby-bg-layer active"></div>
     <div id="lobby-bg-b" class="lobby-bg-layer"></div>
     <div class="lobby-vignette"></div>
 
-    <div class="lobby-shell">
-      <div class="lobby-header">
-        <div class="lobby-title-block">
-          <h1>BUMCRAFT</h1>
-          <div id="lobby-status-line" class="lobby-sub"></div>
-        </div>
-        <div class="lobby-header-actions">
-          <div id="lobby-online-controls" class="lobby-online-controls">
-            <span id="lobby-room-code" class="lobby-code-badge">---</span>
-            <button id="btn-copy-invite" class="lobby-glass-btn accent">Copy Invite Link</button>
-            <input id="lobby-join-input" class="lobby-glass-input" type="text" placeholder="Join code..." maxlength="24" />
-            <button id="btn-lobby-join" class="lobby-glass-btn">Join</button>
+    <!-- Top Floating Graphic BUMCRAFT Logo -->
+    <div class="lobby-top-bar">
+      <div class="lobby-logo-wrap" aria-label="BUMCRAFT">
+        <svg class="lobby-logo-svg" viewBox="0 0 640 120" xmlns="http://www.w3.org/2000/svg">
+          <defs>
+            <linearGradient id="bc-metal" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="#fff8d6" />
+              <stop offset="32%" stop-color="#fbbf24" />
+              <stop offset="68%" stop-color="#d97706" />
+              <stop offset="100%" stop-color="#7c2d12" />
+            </linearGradient>
+            <linearGradient id="bc-bar" x1="0" y1="0" x2="1" y2="0">
+              <stop offset="0%" stop-color="rgba(245,158,11,0)" />
+              <stop offset="22%" stop-color="#f59e0b" />
+              <stop offset="50%" stop-color="#fef08a" />
+              <stop offset="78%" stop-color="#f59e0b" />
+              <stop offset="100%" stop-color="rgba(245,158,11,0)" />
+            </linearGradient>
+            <filter id="bc-glow" x="-15%" y="-25%" width="130%" height="160%">
+              <feDropShadow dx="0" dy="6" stdDeviation="6" flood-color="#000000" flood-opacity="0.88" />
+              <feDropShadow dx="0" dy="0" stdDeviation="10" flood-color="#f59e0b" flood-opacity="0.4" />
+            </filter>
+          </defs>
+          <!-- Subtle street-crest chevron behind text -->
+          <polygon points="320,4 352,22 320,30 288,22" fill="#f59e0b" stroke="#180d05" stroke-width="3" opacity="0.92" />
+          <!-- Heavy ink shadow outline -->
+          <text x="320" y="88" text-anchor="middle" font-family="'Impact', 'Arial Black', 'Segoe UI Black', sans-serif" font-size="78" font-weight="900" letter-spacing="8" fill="#120a04" stroke="#120a04" stroke-width="14" stroke-linejoin="round" filter="url(#bc-glow)">BUMCRAFT</text>
+          <!-- Metallic gold-to-ember graphic fill -->
+          <text x="320" y="88" text-anchor="middle" font-family="'Impact', 'Arial Black', 'Segoe UI Black', sans-serif" font-size="78" font-weight="900" letter-spacing="8" fill="url(#bc-metal)" stroke="#2b1406" stroke-width="3" stroke-linejoin="round">BUMCRAFT</text>
+          <!-- Crisp top specular highlight edge -->
+          <text x="320" y="86" text-anchor="middle" font-family="'Impact', 'Arial Black', 'Segoe UI Black', sans-serif" font-size="78" font-weight="900" letter-spacing="8" fill="none" stroke="rgba(255,250,220,0.42)" stroke-width="1.2">BUMCRAFT</text>
+          <!-- Sleek tapered underline -->
+          <rect x="92" y="102" width="456" height="3.5" rx="2" fill="url(#bc-bar)" />
+        </svg>
+      </div>
+      <button id="btn-leave-lobby" class="lobby-glass-btn icon-only lobby-close-float" title="Close">✕</button>
+    </div>
+
+    <!-- Bottom Frosted-Glass Control Dock (Leaves 70%+ of the Background Completely Clear!) -->
+    <div class="lobby-dock">
+      <!-- Row 1: Mode Switcher + Location Pills + One-Click Copy Link -->
+      <div class="lobby-dock-top">
+        <div class="lobby-dock-group">
+          <div class="lobby-mode-tabs">
+            <button id="tab-lobby-online" class="lobby-mode-tab active" data-mode="online">Multiplayer</button>
+            <button id="tab-lobby-ai" class="lobby-mode-tab" data-mode="ai">Play vs AI</button>
           </div>
-          <button id="btn-leave-lobby" class="lobby-glass-btn icon-only" title="Close">✕</button>
         </div>
-      </div>
 
-      <!-- Mode Switcher -->
-      <div class="lobby-mode-tabs">
-        <button id="tab-lobby-online" class="lobby-mode-tab active" data-mode="online">2-Player</button>
-        <button id="tab-lobby-ai" class="lobby-mode-tab" data-mode="ai">Play vs AI</button>
-      </div>
+        <div class="lobby-dock-divider"></div>
 
-      <!-- Map Selector (dynamically switches full-bleed background!) -->
-      <div class="lobby-section-label">Location</div>
-      <div id="lobby-map-pills" class="lobby-pills-row">
-        <button class="lobby-map-pill selected" data-map="monrovia">Skid Row</button>
-        <button class="lobby-map-pill" data-map="san_francisco">Tenderloin</button>
-        <button class="lobby-map-pill" data-map="pasadena">El Monte</button>
-      </div>
-
-      <!-- AI Difficulty Selector + Escalating Hans Moleman & Warthog Rage Preview -->
-      <div id="lobby-ai-diff-wrap" class="hidden">
-        <div class="lobby-section-label">AI Difficulty</div>
-        <div id="lobby-diff-pills" class="lobby-pills-row">
-          <button class="lobby-diff-pill" data-diff="easy">Easy</button>
-          <button class="lobby-diff-pill selected" data-diff="normal">Normal</button>
-          <button class="lobby-diff-pill" data-diff="hard">Hard</button>
+        <div class="lobby-dock-group">
+          <span class="lobby-inline-label">MAP</span>
+          <div id="lobby-map-pills" class="lobby-pills-row">
+            <button class="lobby-map-pill selected" data-map="monrovia">Skid Row</button>
+            <button class="lobby-map-pill" data-map="san_francisco">Tenderloin</button>
+            <button class="lobby-map-pill" data-map="pasadena">El Monte</button>
+          </div>
         </div>
+
+        <div id="lobby-online-controls" class="lobby-online-controls">
+          <span id="lobby-player-count" class="lobby-code-badge">1 / 4 Players</span>
+          <button id="btn-copy-invite" class="lobby-glass-btn accent">Copy Game Link</button>
+        </div>
+
+        <div id="lobby-status-line" class="lobby-sub"></div>
+      </div>
+
+      <!-- Row 2A: Play vs AI Controls + Escalating Moleman & Warthog Aggression Card -->
+      <div id="lobby-ai-diff-wrap" class="lobby-dock-ai hidden">
+        <div class="lobby-dock-group">
+          <span class="lobby-inline-label">AI LEVEL</span>
+          <div id="lobby-diff-pills" class="lobby-pills-row">
+            <button class="lobby-diff-pill" data-diff="easy">Easy</button>
+            <button class="lobby-diff-pill selected" data-diff="normal">Normal</button>
+            <button class="lobby-diff-pill" data-diff="hard">Hard</button>
+          </div>
+        </div>
+
         <div id="lobby-ai-showcase" class="lobby-ai-showcase diff-normal">
           <img id="lobby-ai-img" src="./assets/ai-normal.jpg" alt="AI Difficulty" />
           <div class="lobby-ai-showcase-fade"></div>
@@ -268,38 +309,20 @@
         </div>
       </div>
 
-      <!-- Online Players & Chat (only shown in 2-Player mode) -->
-      <div id="lobby-online-body">
-        <div class="lobby-section-label">Players</div>
-        <div class="lobby-players-grid">
-          <div class="lobby-player-card p1">
-            <div class="lobby-player-top">
-              <span class="lobby-team-dot p1"></span>
-              <input id="lobby-p1-name" class="lobby-name-input" type="text" value="Player 1" maxlength="18" />
-            </div>
-            <div id="lobby-p1-ready" class="lobby-ready-badge waiting">Not Ready</div>
-          </div>
-          <div class="lobby-player-card p2">
-            <div class="lobby-player-top">
-              <span class="lobby-team-dot p2"></span>
-              <input id="lobby-p2-name" class="lobby-name-input" type="text" value="Waiting..." maxlength="18" disabled />
-            </div>
-            <div id="lobby-p2-ready" class="lobby-ready-badge empty">Waiting</div>
-          </div>
-        </div>
+      <!-- Row 2B: Live 4-Player Lobby Roster + Press-Enter Chat -->
+      <div id="lobby-online-body" class="lobby-dock-online">
+        <div id="lobby-players-roster" class="lobby-players-grid"></div>
 
-        <div id="lobby-chat-section">
-          <div class="lobby-section-label">Chat <span class="lobby-hint">· Press Enter</span></div>
-          <div class="lobby-chat-box">
-            <div id="lobby-chat-log" class="lobby-chat-log"></div>
-            <div class="lobby-chat-input-row">
-              <input id="lobby-chat-input" type="text" maxlength="160" placeholder="Press Enter to chat..." autocomplete="off" />
-              <button id="btn-lobby-send" class="lobby-glass-btn">Send</button>
-            </div>
+        <div id="lobby-chat-section" class="lobby-chat-box">
+          <div id="lobby-chat-log" class="lobby-chat-log"></div>
+          <div class="lobby-chat-input-row">
+            <input id="lobby-chat-input" type="text" maxlength="160" placeholder="Press Enter to chat..." autocomplete="off" />
+            <button id="btn-lobby-send" class="lobby-glass-btn">Send</button>
           </div>
         </div>
       </div>
 
+      <!-- Action Buttons -->
       <div class="lobby-footer">
         <button id="btn-lobby-ready" class="lobby-ready-btn">READY</button>
         <button id="btn-lobby-start" class="lobby-start-btn" disabled>START GAME</button>
@@ -313,7 +336,7 @@
       <h1 id="gameover-title">VICTORY</h1>
       <p id="gameover-desc">The Eastside Syndicate has been shattered!</p>
       <div id="gameover-stats" class="gameover-stats"></div>
-      <button id="btn-restart" class="primary-btn">Play Again</button>
+      <button id="btn-restart" class="primary-btn">Back to Lobby</button>
     </div>
   </div>
 
