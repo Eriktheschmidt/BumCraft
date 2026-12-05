@@ -360,9 +360,21 @@ function renderLobbyRoster() {
       inp.maxLength = 16;
       inp.value = player.name;
       inp.dataset.playerId = player.id;
+      let nameSyncTimer = null;
       inp.addEventListener('input', () => {
         lobby.myName = inp.value.trim() || `Player ${slot + 1}`;
         player.name = lobby.myName;
+        if (nameSyncTimer) clearTimeout(nameSyncTimer);
+        nameSyncTimer = setTimeout(() => {
+          if (net.role === 'HOST') {
+            broadcastLobbyState();
+          } else {
+            net.send({ type: 'playerUpdate', name: lobby.myName, ready: lobby.myReady });
+          }
+        }, 240);
+      });
+      inp.addEventListener('blur', () => {
+        if (nameSyncTimer) clearTimeout(nameSyncTimer);
         if (net.role === 'HOST') {
           broadcastLobbyState();
         } else {
@@ -551,9 +563,12 @@ document.getElementById('btn-quit-lobby')?.addEventListener('click', () => {
 });
 
 const net = new MultiplayerManager({
-  onStatus: (status) => {
+  onStatus: (status, state) => {
     if (mpStatusEl) mpStatusEl.textContent = status;
-    if (lobbyStatusLine && lobby.mode === 'online') lobbyStatusLine.textContent = status;
+    if (lobbyStatusLine && lobby.mode === 'online') {
+      lobbyStatusLine.textContent = status;
+      lobbyStatusLine.className = `lobby-sub status-${state || 'connecting'}`;
+    }
   },
   onHostReady: (peerId) => {
     const existingAi = lobby.players.filter((p) => p.isAi);
@@ -598,10 +613,14 @@ const net = new MultiplayerManager({
   onConnectedToHost: (peerId) => {
     sound.buildComplete();
     lobby.myId = peerId;
-    appendLobbyChat('', 'Joined lobby! Click READY when set.', true);
-    if (lobby.myReady) {
-      net.send({ type: 'playerUpdate', name: lobby.myName, ready: true });
-    }
+    appendLobbyChat('', 'Connected to lobby! Click READY when set.', true);
+    // Immediately announce our presence so Host sends the authoritative full player roster & map!
+    net.send({ type: 'hello', name: lobby.myName || '', ready: lobby.myReady });
+    setTimeout(() => {
+      if (lobby.active && net.role === 'GUEST' && net.connected) {
+        net.send({ type: 'hello', name: lobby.myName || '', ready: lobby.myReady });
+      }
+    }, 800);
     renderLobbyUI();
   },
   onDisconnected: () => {
@@ -619,14 +638,43 @@ const net = new MultiplayerManager({
     } else if (msg.type === 'lobbyState' && net.role === 'GUEST') {
       lobby.mapId = msg.mapId || lobby.mapId;
       if (Array.isArray(msg.players)) {
+        const editingMyName = document.activeElement?.dataset?.playerId === lobby.myId;
         lobby.players = msg.players;
         const me = lobby.players.find((p) => p.id === lobby.myId);
         if (me) {
-          lobby.myName = me.name;
+          if (editingMyName) {
+            me.name = lobby.myName;
+          } else {
+            lobby.myName = me.name;
+          }
           lobby.myReady = me.ready;
         }
       }
       renderLobbyUI();
+    } else if (msg.type === 'hello' && net.role === 'HOST') {
+      let p = lobby.players.find((pl) => pl.id === fromPeerId);
+      if (!p) {
+        let slot = getNextOpenSlot();
+        if (slot === -1) {
+          const lastAi = [...lobby.players].reverse().find((pl) => pl.isAi);
+          if (lastAi) {
+            slot = lastAi.slot;
+            lobby.players = lobby.players.filter((pl) => pl.id !== lastAi.id);
+          }
+        }
+        if (slot !== -1) {
+          const faction = slot % 2 === 0 ? 'PLAYER' : 'ENEMY';
+          const defaultName = `Player ${slot + 1}`;
+          p = { id: fromPeerId, slot, name: msg.name && msg.name !== 'Player 1' ? msg.name : defaultName, ready: !!msg.ready, faction };
+          lobby.players.push(p);
+          appendLobbyChat('', `${p.name} joined the lobby.`, true);
+        }
+      } else {
+        if (msg.name && msg.name !== 'Player 1') p.name = msg.name;
+        p.ready = !!msg.ready;
+      }
+      renderLobbyUI();
+      broadcastLobbyState();
     } else if (msg.type === 'requestMap' && net.role === 'HOST' && msg.mapId) {
       lobby.mapId = msg.mapId;
       if (hud) hud.selectedMapId = lobby.mapId;
@@ -677,6 +725,21 @@ const net = new MultiplayerManager({
       }
     }
   },
+});
+
+// Periodic Host -> Guests lobby roster sync pulse so nobody EVER falls out of sync!
+setInterval(() => {
+  if (lobby.active && net.role === 'HOST' && net.conns.size > 0) {
+    broadcastLobbyState();
+  }
+}, 2500);
+
+// Click offline status line to reconnect immediately
+lobbyStatusLine?.addEventListener('click', () => {
+  if (net.statusState === 'offline') {
+    sound.click();
+    net.connectSharedLobby(new URLSearchParams(window.location.search).get('room') || null).then(() => renderLobbyUI());
+  }
 });
 
 btnCopyInvite?.addEventListener('click', async () => {

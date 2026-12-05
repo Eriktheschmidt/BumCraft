@@ -1228,6 +1228,44 @@ html, body {
   font-size: 11px;
   color: rgba(241, 245, 249, 0.72);
   min-height: 14px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.lobby-sub.status-online::before,
+.lobby-sub.status-connecting::before,
+.lobby-sub.status-offline::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  display: inline-block;
+}
+
+.lobby-sub.status-online {
+  color: #86efac;
+}
+.lobby-sub.status-online::before {
+  background: #4ade80;
+  box-shadow: 0 0 7px #22c55e;
+}
+
+.lobby-sub.status-connecting {
+  color: #fde68a;
+}
+.lobby-sub.status-connecting::before {
+  background: #facc15;
+}
+
+.lobby-sub.status-offline {
+  color: #fca5a5;
+  cursor: pointer;
+  text-decoration: underline;
+}
+.lobby-sub.status-offline::before {
+  background: #ef4444;
+  box-shadow: 0 0 7px #ef4444;
 }
 
 .lobby-header-actions,

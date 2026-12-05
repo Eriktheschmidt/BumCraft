@@ -1,7 +1,34 @@
-// Zero-Code 4-Player Shared Lobby & WebRTC Multiplayer Manager (uses PeerJS)
-// Anyone opening the BumCraft URL automatically joins the same live lobby (up to 4 players) — no codes or permissions needed!
+// Rock-Solid 4-Player Shared Lobby & WebRTC Multiplayer Manager (PeerJS + Multi-STUN/TURN + Heartbeat)
+// Supports both zero-code shared lobby (bare URL) AND direct guaranteed room links (?room=...).
 
-const SHARED_LOBBY_ID = 'bumcraft-open-lobby-erik-v1';
+const SHARED_LOBBY_ID = 'bumcraft-lobby-erik-v2';
+
+// Multi-provider STUN + public TURN relays so friends connect reliably across home routers, Wi-Fi & cellular NATs!
+const PEER_CONFIG = {
+  debug: 0,
+  config: {
+    iceServers: [
+      { urls: 'stun:stun.l.google.com:19302' },
+      { urls: 'stun:stun1.l.google.com:19302' },
+      { urls: 'stun:stun.cloudflare.com:3478' },
+      {
+        urls: 'turn:openrelay.metered.ca:80',
+        username: 'openrelayproject',
+        credential: 'openrelayproject',
+      },
+      {
+        urls: 'turn:openrelay.metered.ca:443',
+        username: 'openrelayproject',
+        credential: 'openrelayproject',
+      },
+      {
+        urls: 'turn:openrelay.metered.ca:443?transport=tcp',
+        username: 'openrelayproject',
+        credential: 'openrelayproject',
+      },
+    ],
+  },
+};
 
 export class MultiplayerManager {
   constructor({ onStatus, onHostReady, onGuestJoined, onGuestLeft, onConnectedToHost, onDisconnected, onMessage }) {
@@ -16,10 +43,24 @@ export class MultiplayerManager {
     this.peer = null;
     this.conn = null; // Guest's single connection to Host
     this.conns = new Map(); // Host's map of peerId -> DataConnection (up to 3 guests = 4 total players)
+    this.lastSeen = new Map(); // peerId -> timestamp for dead-peer cleanup
     this.roomId = SHARED_LOBBY_ID;
     this.myPeerId = null;
     this.role = 'SOLO'; // 'SOLO' | 'HOST' | 'GUEST'
     this.connected = false;
+    this.statusState = 'connecting'; // 'connecting' | 'online' | 'offline'
+    this.heartbeatTimer = null;
+
+    // Immediately release PeerJS ID when user closes or refreshes tab (prevents ghost room locks!)
+    if (typeof window !== 'undefined') {
+      window.addEventListener('beforeunload', () => this.disconnect());
+      window.addEventListener('pagehide', () => this.disconnect());
+    }
+  }
+
+  _setStatus(text, state = 'connecting') {
+    this.statusState = state;
+    this.onStatus?.(text, state);
   }
 
   async ensurePeerJS() {
@@ -34,16 +75,26 @@ export class MultiplayerManager {
     return window.Peer;
   }
 
+  // Always points directly to the live Host Peer ID so friends clicking Copy Game Link NEVER miss your room!
   getShareUrl() {
     const url = new URL(window.location.href);
-    url.searchParams.delete('room');
     url.searchParams.delete('map');
+    if (this.roomId && this.roomId !== SHARED_LOBBY_ID) {
+      url.searchParams.set('room', this.roomId);
+    } else if (this.roomId) {
+      url.searchParams.set('room', this.roomId);
+    }
     return url.toString();
   }
 
   disconnect() {
+    if (this.heartbeatTimer) {
+      clearInterval(this.heartbeatTimer);
+      this.heartbeatTimer = null;
+    }
     this.connected = false;
     this.role = 'SOLO';
+    this.lastSeen.clear();
     try {
       if (this.conn) this.conn.close();
     } catch {}
@@ -61,26 +112,70 @@ export class MultiplayerManager {
     this.myPeerId = null;
   }
 
-  // Zero-code auto-join: claim the shared BumCraft lobby as Host if empty, or auto-join as Guest if already open!
+  _startHeartbeat() {
+    if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
+    this.heartbeatTimer = setInterval(() => {
+      const now = Date.now();
+      if (this.role === 'HOST') {
+        for (const [pid, conn] of Array.from(this.conns.entries())) {
+          if (!conn.open || (this.lastSeen.has(pid) && now - this.lastSeen.get(pid) > 12000)) {
+            this.conns.delete(pid);
+            this.lastSeen.delete(pid);
+            this.connected = this.conns.size > 0;
+            try { conn.close(); } catch {}
+            this.onGuestLeft?.(pid);
+          } else {
+            try { conn.send({ type: '_ping' }); } catch {}
+          }
+        }
+      } else if (this.role === 'GUEST' && this.conn && this.connected) {
+        if (!this.conn.open) {
+          this.connected = false;
+          this._setStatus('Disconnected', 'offline');
+          this.onDisconnected?.();
+        } else {
+          try { this.conn.send({ type: '_ping' }); } catch {}
+        }
+      }
+    }, 3500);
+  }
+
+  // Zero-code auto-join on bare URL, or guaranteed direct join on ?room=...
   async connectSharedLobby(customRoomId = null) {
     const targetId = (customRoomId || SHARED_LOBBY_ID).trim();
-    this.roomId = targetId;
+    const isExplicitRoom = !!customRoomId;
     try {
-      this.onStatus?.('Connecting...');
+      this._setStatus('Connecting...', 'connecting');
       const Peer = await this.ensurePeerJS();
       this.disconnect();
       this.roomId = targetId;
 
-      const hosted = await this._tryHost(Peer, targetId);
-      if (hosted === 'HOSTED') return 'HOST';
-      if (hosted === 'TAKEN') {
-        const joined = await this._joinAsGuest(Peer, targetId);
+      if (isExplicitRoom) {
+        // Explicit ?room=... link -> try joining Host first; if nobody is there yet, host it!
+        const joined = await this._joinAsGuest(Peer, targetId, 1, 2);
         if (joined) return 'GUEST';
+        const hosted = await this._tryHost(Peer, targetId);
+        if (hosted === 'HOSTED') return 'HOST';
+      } else {
+        // Bare URL -> claim shared lobby if empty, otherwise join active Host!
+        const hosted = await this._tryHost(Peer, targetId);
+        if (hosted === 'HOSTED') return 'HOST';
+        if (hosted === 'TAKEN') {
+          const joined = await this._joinAsGuest(Peer, targetId, 1, 2);
+          if (joined) return 'GUEST';
+        }
       }
-      this.onStatus?.('Lobby ready');
+
+      // If the shared ID was stuck as a dead ghost from a crashed tab, auto-create a fresh live Host room!
+      const fallbackId = `bumcraft-${Math.random().toString(36).slice(2, 8)}`;
+      this.roomId = fallbackId;
+      const fallbackHost = await this._tryHost(Peer, fallbackId);
+      if (fallbackHost === 'HOSTED') return 'HOST';
+
+      this._setStatus('Offline — Click to retry', 'offline');
       return 'SOLO';
     } catch {
-      this.onStatus?.('Offline');
+      this._setStatus('Offline — Click to retry', 'offline');
       return 'SOLO';
     }
   }
@@ -94,42 +189,68 @@ export class MultiplayerManager {
         resolve(res);
       };
 
-      const peer = new Peer(targetId);
+      const peer = new Peer(targetId, PEER_CONFIG);
       this.peer = peer;
 
       const timer = setTimeout(() => {
-        if (!settled) done('FAILED');
-      }, 4500);
+        if (!settled) {
+          try { peer.destroy(); } catch {}
+          done('FAILED');
+        }
+      }, 6500);
 
       peer.on('open', (id) => {
         clearTimeout(timer);
         this.myPeerId = id;
+        this.roomId = id;
         this.role = 'HOST';
         this.connected = false;
-        this.onStatus?.('Lobby open');
+        this._setStatus('Online · Hosting', 'online');
+        this._startHeartbeat();
         this.onHostReady?.(id);
         done('HOSTED');
       });
 
       peer.on('connection', (conn) => {
-        if (this.conns.size >= 3) {
-          conn.on('open', () => {
-            conn.send({ type: 'lobbyFull' });
-            setTimeout(() => conn.close(), 150);
-          });
-          return;
-        }
-        conn.on('open', () => {
+        const registerGuest = () => {
+          if (this.conns.has(conn.peer)) return;
+          if (this.conns.size >= 3) {
+            try { conn.send({ type: 'lobbyFull' }); } catch {}
+            setTimeout(() => { try { conn.close(); } catch {} }, 200);
+            return;
+          }
           this.conns.set(conn.peer, conn);
+          this.lastSeen.set(conn.peer, Date.now());
           this.connected = this.conns.size > 0;
           this.onGuestJoined?.(conn.peer);
+        };
+
+        if (conn.open) registerGuest();
+        conn.on('open', registerGuest);
+
+        conn.on('data', (msg) => {
+          this.lastSeen.set(conn.peer, Date.now());
+          if (!this.conns.has(conn.peer)) registerGuest();
+          if (msg?.type === '_ping') {
+            try { conn.send({ type: '_pong' }); } catch {}
+            return;
+          }
+          if (msg?.type === '_pong') return;
+          this.onMessage?.(msg, conn.peer);
         });
-        conn.on('data', (msg) => this.onMessage?.(msg, conn.peer));
+
         conn.on('close', () => {
           this.conns.delete(conn.peer);
+          this.lastSeen.delete(conn.peer);
           this.connected = this.conns.size > 0;
           this.onGuestLeft?.(conn.peer);
         });
+      });
+
+      peer.on('disconnected', () => {
+        if (this.peer === peer && !peer.destroyed) {
+          try { peer.reconnect(); } catch {}
+        }
       });
 
       peer.on('error', (err) => {
@@ -140,6 +261,8 @@ export class MultiplayerManager {
             this.peer = null;
             done('TAKEN');
           } else {
+            try { peer.destroy(); } catch {}
+            this.peer = null;
             done('FAILED');
           }
         }
@@ -147,8 +270,8 @@ export class MultiplayerManager {
     });
   }
 
-  async _joinAsGuest(Peer, targetId, attempt = 1) {
-    this.onStatus?.(attempt > 1 ? `Joining (${attempt}/3)...` : 'Joining lobby...');
+  async _joinAsGuest(Peer, targetId, attempt = 1, maxAttempts = 2) {
+    this._setStatus(attempt > 1 ? `Joining (${attempt}/${maxAttempts})...` : 'Joining lobby...', 'connecting');
     return new Promise((resolve) => {
       let settled = false;
       const done = (ok) => {
@@ -157,49 +280,64 @@ export class MultiplayerManager {
         resolve(ok);
       };
 
-      const peer = new Peer();
+      const peer = new Peer(undefined, PEER_CONFIG);
       this.peer = peer;
       this.role = 'GUEST';
 
       const timer = setTimeout(async () => {
         if (!settled) {
           try { peer.destroy(); } catch {}
-          if (attempt < 3) {
-            done(await this._joinAsGuest(Peer, targetId, attempt + 1));
+          if (attempt < maxAttempts) {
+            done(await this._joinAsGuest(Peer, targetId, attempt + 1, maxAttempts));
           } else {
             done(false);
           }
         }
-      }, 3800);
+      }, 6500);
 
       peer.on('open', (id) => {
         this.myPeerId = id;
         const conn = peer.connect(targetId, { reliable: true });
         this.conn = conn;
 
-        conn.on('open', () => {
+        const onOpen = () => {
+          if (settled) return;
           clearTimeout(timer);
           this.connected = true;
-          this.onStatus?.('Connected');
+          this.roomId = targetId;
+          this._setStatus('Online · Connected', 'online');
+          this._startHeartbeat();
           this.onConnectedToHost?.(id);
           done(true);
+        };
+
+        if (conn.open) onOpen();
+        conn.on('open', onOpen);
+
+        conn.on('data', (msg) => {
+          if (msg?.type === '_ping') {
+            try { conn.send({ type: '_pong' }); } catch {}
+            return;
+          }
+          if (msg?.type === '_pong') return;
+          this.onMessage?.(msg, targetId);
         });
-        conn.on('data', (msg) => this.onMessage?.(msg, targetId));
+
         conn.on('close', () => {
           clearTimeout(timer);
           this.connected = false;
-          this.onStatus?.('Disconnected');
+          this._setStatus('Disconnected', 'offline');
           this.onDisconnected?.();
         });
       });
 
-      peer.on('error', async () => {
+      peer.on('error', async (err) => {
         clearTimeout(timer);
         if (!settled) {
           try { peer.destroy(); } catch {}
-          if (attempt < 3) {
-            await new Promise((r) => setTimeout(r, 700));
-            done(await this._joinAsGuest(Peer, targetId, attempt + 1));
+          if (err.type !== 'peer-unavailable' && attempt < maxAttempts) {
+            await new Promise((r) => setTimeout(r, 800));
+            done(await this._joinAsGuest(Peer, targetId, attempt + 1, maxAttempts));
           } else {
             done(false);
           }
