@@ -213,85 +213,96 @@
     </div>
   </div>
 
-  <!-- Unified Seamless Taraval St Lobby Overlay (2-Player Online + Play vs AI Tab + Difficulty + Press-Enter Chat!) -->
+  <!-- Seamless Full-Bleed BumCraft Lobby (Dynamic Map Backgrounds + AI Aggression Preview + 2P Invite & Chat) -->
   <div id="lobby-modal" class="modal lobby-backdrop hidden">
-    <div class="lobby-card">
+    <div id="lobby-bg-a" class="lobby-bg-layer active"></div>
+    <div id="lobby-bg-b" class="lobby-bg-layer"></div>
+    <div class="lobby-vignette"></div>
+
+    <div class="lobby-shell">
       <div class="lobby-header">
-        <div>
-          <div class="lobby-brand-row">
-            <span class="lobby-brand-badge">TARAVAL ST · SF</span>
-            <h2>BUMCRAFT</h2>
-          </div>
-          <div id="lobby-status-line" class="lobby-sub">Host a 2-player room, join a friend, or switch to Play vs AI anytime.</div>
+        <div class="lobby-title-block">
+          <h1>BUMCRAFT</h1>
+          <div id="lobby-status-line" class="lobby-sub"></div>
         </div>
         <div class="lobby-header-actions">
           <div id="lobby-online-controls" class="lobby-online-controls">
             <span id="lobby-room-code" class="lobby-code-badge">---</span>
-            <button id="btn-copy-invite" class="lobby-ghost-btn">📋 Copy Invite</button>
-            <input id="lobby-join-input" class="mp-code-input" type="text" placeholder="Friend code..." maxlength="24" style="width:116px;padding:4px 8px;font-size:11.5px;" />
-            <button id="btn-lobby-join" class="lobby-ghost-btn">Join</button>
+            <button id="btn-copy-invite" class="lobby-glass-btn accent">Copy Invite Link</button>
+            <input id="lobby-join-input" class="lobby-glass-input" type="text" placeholder="Join code..." maxlength="24" />
+            <button id="btn-lobby-join" class="lobby-glass-btn">Join</button>
           </div>
-          <button id="btn-leave-lobby" class="lobby-ghost-btn">✕ Close</button>
+          <button id="btn-leave-lobby" class="lobby-glass-btn icon-only" title="Close">✕</button>
         </div>
       </div>
 
-      <!-- Mode Tabs: 2-Player Online vs Play vs AI -->
+      <!-- Mode Switcher -->
       <div class="lobby-mode-tabs">
-        <button id="tab-lobby-online" class="lobby-mode-tab active" data-mode="online">🌐 2-Player Online</button>
-        <button id="tab-lobby-ai" class="lobby-mode-tab" data-mode="ai">🤖 Play vs AI</button>
+        <button id="tab-lobby-online" class="lobby-mode-tab active" data-mode="online">2-Player</button>
+        <button id="tab-lobby-ai" class="lobby-mode-tab" data-mode="ai">Play vs AI</button>
       </div>
 
-      <div class="lobby-section-label">Battleground</div>
-      <div id="lobby-map-pills" class="lobby-map-pills">
-        <button class="lobby-map-pill selected" data-map="monrovia">🔥 Skid Row, CA</button>
-        <button class="lobby-map-pill" data-map="san_francisco">🌉 Tenderloin, SF</button>
-        <button class="lobby-map-pill" data-map="pasadena">🏚️ El Monte, CA</button>
+      <!-- Map Selector (dynamically switches full-bleed background!) -->
+      <div class="lobby-section-label">Location</div>
+      <div id="lobby-map-pills" class="lobby-pills-row">
+        <button class="lobby-map-pill selected" data-map="monrovia">Skid Row</button>
+        <button class="lobby-map-pill" data-map="san_francisco">Tenderloin</button>
+        <button class="lobby-map-pill" data-map="pasadena">El Monte</button>
       </div>
 
-      <!-- AI Difficulty Selector (shown in Play vs AI tab) -->
+      <!-- AI Difficulty Selector + Escalating Hans Moleman & Warthog Rage Preview -->
       <div id="lobby-ai-diff-wrap" class="hidden">
         <div class="lobby-section-label">AI Difficulty</div>
-        <div id="lobby-diff-pills" class="lobby-map-pills">
-          <button class="lobby-diff-pill" data-diff="easy">😌 Easy · Chill</button>
-          <button class="lobby-diff-pill selected" data-diff="normal">🔥 Normal · Street Smart</button>
-          <button class="lobby-diff-pill" data-diff="hard">💀 Hard · Rival Boss</button>
+        <div id="lobby-diff-pills" class="lobby-pills-row">
+          <button class="lobby-diff-pill" data-diff="easy">Easy</button>
+          <button class="lobby-diff-pill selected" data-diff="normal">Normal</button>
+          <button class="lobby-diff-pill" data-diff="hard">Hard</button>
+        </div>
+        <div id="lobby-ai-showcase" class="lobby-ai-showcase diff-normal">
+          <img id="lobby-ai-img" src="./assets/ai-normal.jpg" alt="AI Difficulty" />
+          <div class="lobby-ai-showcase-fade"></div>
+          <div class="lobby-ai-showcase-caption">
+            <span id="lobby-ai-badge" class="lobby-ai-mood-pill">NORMAL</span>
+            <span id="lobby-ai-tagline">Mean-mugging &amp; ready to brawl</span>
+          </div>
         </div>
       </div>
 
-      <div class="lobby-section-label">Players</div>
-      <div class="lobby-players-grid">
-        <div class="lobby-player-card p1">
-          <div class="lobby-player-top">
-            <span class="lobby-team-dot p1"></span>
-            <input id="lobby-p1-name" class="lobby-name-input" type="text" value="Player 1 (Host)" maxlength="18" />
+      <!-- Online Players & Chat (only shown in 2-Player mode) -->
+      <div id="lobby-online-body">
+        <div class="lobby-section-label">Players</div>
+        <div class="lobby-players-grid">
+          <div class="lobby-player-card p1">
+            <div class="lobby-player-top">
+              <span class="lobby-team-dot p1"></span>
+              <input id="lobby-p1-name" class="lobby-name-input" type="text" value="Player 1" maxlength="18" />
+            </div>
+            <div id="lobby-p1-ready" class="lobby-ready-badge waiting">Not Ready</div>
           </div>
-          <div class="lobby-player-meta">Southwest Blue 7-Eleven</div>
-          <div id="lobby-p1-ready" class="lobby-ready-badge waiting">⏳ Not Ready</div>
-        </div>
-        <div class="lobby-player-card p2">
-          <div class="lobby-player-top">
-            <span class="lobby-team-dot p2"></span>
-            <input id="lobby-p2-name" class="lobby-name-input" type="text" value="Waiting for friend..." maxlength="18" disabled />
+          <div class="lobby-player-card p2">
+            <div class="lobby-player-top">
+              <span class="lobby-team-dot p2"></span>
+              <input id="lobby-p2-name" class="lobby-name-input" type="text" value="Waiting..." maxlength="18" disabled />
+            </div>
+            <div id="lobby-p2-ready" class="lobby-ready-badge empty">Waiting</div>
           </div>
-          <div id="lobby-p2-meta" class="lobby-player-meta">Northeast Red 7-Eleven</div>
-          <div id="lobby-p2-ready" class="lobby-ready-badge empty">Waiting to join...</div>
         </div>
-      </div>
 
-      <div id="lobby-chat-section">
-        <div class="lobby-section-label">Lobby Chat <span class="lobby-hint">(Press Enter to type)</span></div>
-        <div class="lobby-chat-box">
-          <div id="lobby-chat-log" class="lobby-chat-log"></div>
-          <div class="lobby-chat-input-row">
-            <input id="lobby-chat-input" type="text" maxlength="160" placeholder="Press Enter to chat with your friend..." autocomplete="off" />
-            <button id="btn-lobby-send" class="lobby-ghost-btn">Send</button>
+        <div id="lobby-chat-section">
+          <div class="lobby-section-label">Chat <span class="lobby-hint">· Press Enter</span></div>
+          <div class="lobby-chat-box">
+            <div id="lobby-chat-log" class="lobby-chat-log"></div>
+            <div class="lobby-chat-input-row">
+              <input id="lobby-chat-input" type="text" maxlength="160" placeholder="Press Enter to chat..." autocomplete="off" />
+              <button id="btn-lobby-send" class="lobby-glass-btn">Send</button>
+            </div>
           </div>
         </div>
       </div>
 
       <div class="lobby-footer">
-        <button id="btn-lobby-ready" class="lobby-ready-btn">✅ CLICK READY</button>
-        <button id="btn-lobby-start" class="primary-btn" disabled>⚔️ START GAME</button>
+        <button id="btn-lobby-ready" class="lobby-ready-btn">READY</button>
+        <button id="btn-lobby-start" class="lobby-start-btn" disabled>START GAME</button>
       </div>
     </div>
   </div>

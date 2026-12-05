@@ -190,8 +190,11 @@ const btnHostMp = document.getElementById('btn-host-mp');
 const btnJoinMp = document.getElementById('btn-join-mp');
 const joinRoomInput = document.getElementById('join-room-input');
 const lobbyModal = document.getElementById('lobby-modal');
+const lobbyBgA = document.getElementById('lobby-bg-a');
+const lobbyBgB = document.getElementById('lobby-bg-b');
 const lobbyStatusLine = document.getElementById('lobby-status-line');
 const lobbyOnlineControls = document.getElementById('lobby-online-controls');
+const lobbyOnlineBody = document.getElementById('lobby-online-body');
 const lobbyRoomCodeEl = document.getElementById('lobby-room-code');
 const btnCopyInvite = document.getElementById('btn-copy-invite');
 const lobbyJoinInput = document.getElementById('lobby-join-input');
@@ -200,32 +203,60 @@ const btnLeaveLobby = document.getElementById('btn-leave-lobby');
 const tabLobbyOnline = document.getElementById('tab-lobby-online');
 const tabLobbyAi = document.getElementById('tab-lobby-ai');
 const lobbyAiDiffWrap = document.getElementById('lobby-ai-diff-wrap');
+const lobbyAiShowcase = document.getElementById('lobby-ai-showcase');
+const lobbyAiImg = document.getElementById('lobby-ai-img');
+const lobbyAiBadge = document.getElementById('lobby-ai-badge');
+const lobbyAiTagline = document.getElementById('lobby-ai-tagline');
 const lobbyDiffPills = Array.from(document.querySelectorAll('.lobby-diff-pill'));
 const lobbyMapPills = Array.from(document.querySelectorAll('.lobby-map-pill'));
 const lobbyP1Name = document.getElementById('lobby-p1-name');
 const lobbyP2Name = document.getElementById('lobby-p2-name');
-const lobbyP2Meta = document.getElementById('lobby-p2-meta');
 const lobbyP1ReadyEl = document.getElementById('lobby-p1-ready');
 const lobbyP2ReadyEl = document.getElementById('lobby-p2-ready');
-const lobbyChatSection = document.getElementById('lobby-chat-section');
 const lobbyChatLog = document.getElementById('lobby-chat-log');
 const lobbyChatInput = document.getElementById('lobby-chat-input');
 const btnLobbySend = document.getElementById('btn-lobby-send');
 const btnLobbyReady = document.getElementById('btn-lobby-ready');
 const btnLobbyStart = document.getElementById('btn-lobby-start');
 
-const AI_DIFF_LABELS = {
-  easy: 'Easy · Chill',
-  normal: 'Normal · Street Smart',
-  hard: 'Hard · Rival Boss',
+const LOBBY_MAP_BG = {
+  monrovia: './assets/lobby-skidrow.jpg',
+  san_francisco: './assets/lobby-tenderloin.jpg',
+  pasadena: './assets/lobby-elmonte.jpg',
 };
+
+const AI_DIFF_META = {
+  easy: { img: './assets/ai-easy.jpg', badge: 'EASY', tagline: "Just vibin' on the curb" },
+  normal: { img: './assets/ai-normal.jpg', badge: 'NORMAL', tagline: 'Mean-mugging & ready to brawl' },
+  hard: { img: './assets/ai-hard.jpg', badge: 'HARD', tagline: 'Unhinged alley apocalypse' },
+};
+
+// Preload all lobby backgrounds and AI aggression portraits for instant crossfade
+[...Object.values(LOBBY_MAP_BG), ...Object.values(AI_DIFF_META).map((m) => m.img)].forEach((src) => {
+  const im = new Image();
+  im.src = src;
+});
+
+let activeBgLayer = 'A';
+let currentBgUrl = '';
+function updateLobbyBackground(mapId) {
+  const url = LOBBY_MAP_BG[mapId] || LOBBY_MAP_BG.monrovia;
+  if (url === currentBgUrl || !lobbyBgA || !lobbyBgB) return;
+  currentBgUrl = url;
+  const incoming = activeBgLayer === 'A' ? lobbyBgB : lobbyBgA;
+  const outgoing = activeBgLayer === 'A' ? lobbyBgA : lobbyBgB;
+  incoming.style.backgroundImage = `url('${url}')`;
+  incoming.classList.add('active');
+  outgoing.classList.remove('active');
+  activeBgLayer = activeBgLayer === 'A' ? 'B' : 'A';
+}
 
 const lobby = {
   active: false,
   mode: 'online', // 'online' | 'ai'
   aiDifficulty: 'normal',
   mapId: 'monrovia',
-  hostName: 'Player 1 (Host)',
+  hostName: 'Player 1',
   guestName: 'Player 2',
   guestConnected: false,
   hostReady: false,
@@ -253,11 +284,13 @@ function renderLobbyUI() {
   const isAi = lobby.mode === 'ai';
   const isHost = isAi || net.role === 'HOST';
 
+  updateLobbyBackground(lobby.mapId);
+
   tabLobbyOnline?.classList.toggle('active', !isAi);
   tabLobbyAi?.classList.toggle('active', isAi);
-  lobbyOnlineControls?.classList.toggle('hidden', isAi);
+  lobbyOnlineControls?.classList.toggle('hidden', isAi || net.role === 'GUEST');
+  lobbyOnlineBody?.classList.toggle('hidden', isAi);
   lobbyAiDiffWrap?.classList.toggle('hidden', !isAi);
-  lobbyChatSection?.classList.toggle('hidden', isAi);
 
   if (lobbyRoomCodeEl) lobbyRoomCodeEl.textContent = net.roomId || '---';
 
@@ -270,39 +303,37 @@ function renderLobbyUI() {
     pill.classList.toggle('selected', pill.dataset.diff === lobby.aiDifficulty);
   });
 
+  if (isAi) {
+    const meta = AI_DIFF_META[lobby.aiDifficulty] || AI_DIFF_META.normal;
+    if (lobbyAiShowcase) lobbyAiShowcase.className = `lobby-ai-showcase diff-${lobby.aiDifficulty}`;
+    if (lobbyAiImg && !lobbyAiImg.src.endsWith(meta.img.slice(1))) lobbyAiImg.src = meta.img;
+    if (lobbyAiBadge) lobbyAiBadge.textContent = meta.badge;
+    if (lobbyAiTagline) lobbyAiTagline.textContent = meta.tagline;
+    if (lobbyStatusLine) lobbyStatusLine.textContent = '';
+  }
+
   if (lobbyP1Name) {
     if (document.activeElement !== lobbyP1Name) lobbyP1Name.value = lobby.hostName;
     lobbyP1Name.disabled = !isHost;
   }
   if (lobbyP2Name) {
     if (document.activeElement !== lobbyP2Name) {
-      lobbyP2Name.value = isAi
-        ? `🤖 Syndicate AI (${AI_DIFF_LABELS[lobby.aiDifficulty] || 'Normal'})`
-        : lobby.guestConnected
-        ? lobby.guestName
-        : 'Waiting for friend...';
+      lobbyP2Name.value = lobby.guestConnected ? lobby.guestName : 'Waiting...';
     }
-    lobbyP2Name.disabled = isAi || isHost || !lobby.guestConnected;
-  }
-  if (lobbyP2Meta) {
-    lobbyP2Meta.textContent = isAi ? 'Eastside Syndicate Computer Opponent' : 'Northeast Red 7-Eleven';
+    lobbyP2Name.disabled = isHost || !lobby.guestConnected;
   }
 
   if (lobbyP1ReadyEl) {
-    const p1Ready = isAi || lobby.hostReady;
-    lobbyP1ReadyEl.className = `lobby-ready-badge ${p1Ready ? 'ready' : 'waiting'}`;
-    lobbyP1ReadyEl.textContent = p1Ready ? '✅ READY!' : '⏳ Not Ready';
+    lobbyP1ReadyEl.className = `lobby-ready-badge ${lobby.hostReady ? 'ready' : 'waiting'}`;
+    lobbyP1ReadyEl.textContent = lobby.hostReady ? 'Ready' : 'Not Ready';
   }
   if (lobbyP2ReadyEl) {
-    if (isAi) {
-      lobbyP2ReadyEl.className = 'lobby-ready-badge ready';
-      lobbyP2ReadyEl.textContent = '🤖 AI READY!';
-    } else if (!lobby.guestConnected) {
+    if (!lobby.guestConnected) {
       lobbyP2ReadyEl.className = 'lobby-ready-badge empty';
-      lobbyP2ReadyEl.textContent = 'Waiting to join...';
+      lobbyP2ReadyEl.textContent = 'Waiting';
     } else {
       lobbyP2ReadyEl.className = `lobby-ready-badge ${lobby.guestReady ? 'ready' : 'waiting'}`;
-      lobbyP2ReadyEl.textContent = lobby.guestReady ? '✅ READY!' : '⏳ Not Ready';
+      lobbyP2ReadyEl.textContent = lobby.guestReady ? 'Ready' : 'Not Ready';
     }
   }
 
@@ -310,25 +341,18 @@ function renderLobbyUI() {
   if (btnLobbyReady) {
     btnLobbyReady.classList.toggle('hidden', isAi);
     btnLobbyReady.classList.toggle('is-ready', myReady);
-    btnLobbyReady.textContent = myReady ? '✅ READY (Click to Unready)' : '✅ CLICK READY';
+    btnLobbyReady.textContent = myReady ? 'READY ✓' : 'READY';
   }
   if (btnLobbyStart) {
     btnLobbyStart.classList.toggle('hidden', !isHost);
     if (isAi) {
       btnLobbyStart.disabled = false;
-      btnLobbyStart.textContent = `⚔️ PLAY VS AI (${lobby.aiDifficulty.toUpperCase()})`;
+      btnLobbyStart.textContent = 'START GAME';
     } else {
       const canStart = isHost && lobby.guestConnected && lobby.hostReady && lobby.guestReady;
       btnLobbyStart.disabled = !canStart;
-      btnLobbyStart.textContent = canStart
-        ? '⚔️ START GAME!'
-        : !lobby.guestConnected
-        ? 'Waiting for Player 2...'
-        : 'Waiting for Both Ready...';
+      btnLobbyStart.textContent = canStart ? 'START GAME' : 'START GAME';
     }
-  }
-  if (isAi && lobbyStatusLine) {
-    lobbyStatusLine.textContent = `Solo Skirmish vs Eastside Syndicate AI (${AI_DIFF_LABELS[lobby.aiDifficulty]}) — ready whenever you are!`;
   }
 }
 
@@ -357,13 +381,7 @@ function openLobbyModal(role, mode = 'online') {
   lobbyModal?.classList.remove('hidden');
   if (lobbyChatLog) lobbyChatLog.innerHTML = '';
   if (mode === 'online') {
-    appendLobbyChat(
-      '',
-      role === 'HOST'
-        ? 'Lobby created! Copy the Invite link for your friend, or switch to the Play vs AI tab anytime. Press Enter to chat!'
-        : 'Connecting to Host lobby...',
-      true
-    );
+    appendLobbyChat('', role === 'HOST' ? 'Copy Invite Link to invite a friend.' : 'Connecting...', true);
   }
   renderLobbyUI();
 }
@@ -377,22 +395,29 @@ function closeLobbyModal() {
   net.disconnect();
 }
 
+window.openBumCraftLobby = () => {
+  openLobbyModal('HOST', lobby.mode || 'online');
+  if (lobby.mode === 'online' && !net.roomId) {
+    net.hostRoom(lobby.mapId).then(() => renderLobbyUI());
+  }
+};
+
 const net = new MultiplayerManager({
   onStatus: (status) => {
     if (mpStatusEl) mpStatusEl.textContent = status;
-    if (lobbyStatusLine) lobbyStatusLine.textContent = status;
+    if (lobbyStatusLine && lobby.mode === 'online') lobbyStatusLine.textContent = status;
   },
   onPeerConnected: (role) => {
     sound.buildComplete();
     if (role === 'HOST') {
       lobby.guestConnected = true;
       lobby.guestReady = false;
-      appendLobbyChat('', 'Player 2 joined the lobby! Both players click READY to start.', true);
+      appendLobbyChat('', 'Player 2 joined.', true);
       renderLobbyUI();
       broadcastLobbyState();
     } else if (role === 'GUEST') {
       lobby.guestConnected = true;
-      appendLobbyChat('', 'Connected to Host! Click READY when you are set.', true);
+      appendLobbyChat('', 'Connected! Click READY to start.', true);
       net.send({ type: 'guestUpdate', name: lobby.guestName, ready: lobby.guestReady });
       renderLobbyUI();
     }
@@ -401,10 +426,10 @@ const net = new MultiplayerManager({
     if (lobby.active) {
       lobby.guestConnected = false;
       lobby.guestReady = false;
-      appendLobbyChat('', 'Other player disconnected.', true);
+      appendLobbyChat('', 'Player 2 left.', true);
       renderLobbyUI();
     } else {
-      hud?.pushAlert('Other player disconnected.', 'danger');
+      hud?.pushAlert('Player 2 disconnected.', 'danger');
     }
   },
   onMessage: (msg) => {
@@ -435,7 +460,6 @@ const net = new MultiplayerManager({
         isMultiplayer: true,
         isGuest: true,
       });
-      hud?.pushAlert('Match Started! You control the Northeast Crimson 7-Eleven!', 'gold');
     } else if (msg.type === 'snap' && world?.isGuest) {
       world.applySnapshot(msg);
       hud?.markDirty();
@@ -457,7 +481,7 @@ btnHostMp?.addEventListener('click', async () => {
 btnJoinMp?.addEventListener('click', async () => {
   const code = joinRoomInput?.value.trim();
   if (!code) {
-    if (mpStatusEl) mpStatusEl.textContent = 'Enter your friend\'s room code first!';
+    if (mpStatusEl) mpStatusEl.textContent = 'Enter room code';
     sound.error();
     return;
   }
@@ -470,10 +494,14 @@ btnCopyInvite?.addEventListener('click', async () => {
   const url = net.getInviteUrl(lobby.mapId);
   try {
     await navigator.clipboard.writeText(url);
-    if (lobbyStatusLine) lobbyStatusLine.textContent = 'Invite link copied! Text it to your friend to join this lobby.';
-    appendLobbyChat('', `Copied invite link: ${url}`, true);
+    const prev = btnCopyInvite.textContent;
+    btnCopyInvite.textContent = '✓ Copied!';
+    setTimeout(() => {
+      if (btnCopyInvite) btnCopyInvite.textContent = prev;
+    }, 1800);
+    appendLobbyChat('', 'Invite link copied!', true);
   } catch {
-    appendLobbyChat('', `Invite link: ${url}`, true);
+    appendLobbyChat('', url, true);
   }
   sound.click();
 });
@@ -485,7 +513,7 @@ btnLeaveLobby?.addEventListener('click', () => {
 btnLobbyJoin?.addEventListener('click', async () => {
   const code = lobbyJoinInput?.value.trim();
   if (!code) {
-    if (lobbyStatusLine) lobbyStatusLine.textContent = 'Paste your friend\'s room code first!';
+    if (lobbyStatusLine) lobbyStatusLine.textContent = 'Enter a room code first';
     sound.error();
     return;
   }
@@ -494,7 +522,7 @@ btnLobbyJoin?.addEventListener('click', async () => {
   lobby.hostReady = false;
   lobby.guestReady = false;
   lobby.guestConnected = true;
-  appendLobbyChat('', `Joining room "${code}"...`, true);
+  appendLobbyChat('', `Joining ${code}...`, true);
   await net.joinRoom(code);
   renderLobbyUI();
 });
@@ -505,7 +533,6 @@ tabLobbyOnline?.addEventListener('click', async () => {
   sound.click();
   if (!net.roomId && net.role === 'SOLO') {
     await net.hostRoom(lobby.mapId);
-    appendLobbyChat('', 'Online room open! Copy the Invite link to send to your friend. Press Enter to chat!', true);
   }
   renderLobbyUI();
 });

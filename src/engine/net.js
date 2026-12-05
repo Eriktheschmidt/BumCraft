@@ -49,7 +49,7 @@ export class MultiplayerManager {
 
   async hostRoom(mapId) {
     try {
-      this.onStatus('Opening 2-Player Online Lobby...');
+      this.onStatus('Opening room...');
       const Peer = await this.ensurePeerJS();
       if (this.peer) this.peer.destroy();
 
@@ -60,7 +60,7 @@ export class MultiplayerManager {
 
       return await new Promise((resolve) => {
         this.peer.on('open', () => {
-          this.onStatus(`Lobby Open — Share link or code "${this.roomId}" with your friend!`);
+          this.onStatus('Room ready');
           resolve(true);
         });
 
@@ -72,13 +72,13 @@ export class MultiplayerManager {
           this.conn = conn;
           conn.on('open', () => {
             this.connected = true;
-            this.onStatus('Player 2 joined the lobby!');
+            this.onStatus('Player 2 connected');
             if (this.onPeerConnected) this.onPeerConnected('HOST');
           });
           conn.on('data', (msg) => this.onMessage && this.onMessage(msg));
           conn.on('close', () => {
             this.connected = false;
-            this.onStatus('Player 2 left the lobby.');
+            this.onStatus('Player 2 disconnected');
             if (this.onPeerDisconnected) this.onPeerDisconnected();
           });
         });
@@ -94,42 +94,71 @@ export class MultiplayerManager {
     }
   }
 
-  async joinRoom(roomId) {
+  async joinRoom(roomId, attempt = 1) {
     try {
       const cleanId = (roomId || '').trim();
       if (!cleanId) return false;
-      this.onStatus(`Connecting to lobby ${cleanId}...`);
+      this.onStatus(attempt > 1 ? `Connecting (${attempt}/3)...` : 'Joining room...');
       const Peer = await this.ensurePeerJS();
-      if (this.peer) this.peer.destroy();
+      if (this.peer) {
+        try { this.peer.destroy(); } catch {}
+      }
       this.roomId = cleanId;
       this.role = 'GUEST';
       this.connected = false;
       this.peer = new Peer();
 
       return await new Promise((resolve) => {
+        let settled = false;
+        const finish = (ok) => {
+          if (settled) return;
+          settled = true;
+          resolve(ok);
+        };
+
         this.peer.on('open', () => {
           this.conn = this.peer.connect(cleanId, { reliable: true });
+          const timer = setTimeout(async () => {
+            if (!this.connected && !settled) {
+              if (attempt < 3) {
+                finish(await this.joinRoom(cleanId, attempt + 1));
+              } else {
+                this.onStatus('Room not found');
+                finish(false);
+              }
+            }
+          }, 3500);
+
           this.conn.on('open', () => {
+            clearTimeout(timer);
             this.connected = true;
-            this.onStatus(`Connected to ${cleanId} as Player 2!`);
+            this.onStatus('Connected');
             if (this.onPeerConnected) this.onPeerConnected('GUEST');
-            resolve(true);
+            finish(true);
           });
           this.conn.on('data', (msg) => this.onMessage && this.onMessage(msg));
           this.conn.on('close', () => {
+            clearTimeout(timer);
             this.connected = false;
-            this.onStatus('Disconnected from Host.');
+            this.onStatus('Disconnected');
             if (this.onPeerDisconnected) this.onPeerDisconnected();
           });
         });
 
-        this.peer.on('error', (err) => {
-          this.onStatus(`Could not join lobby (${err.message || err.type}).`);
-          resolve(false);
+        this.peer.on('error', async (err) => {
+          if (!settled) {
+            if (attempt < 3) {
+              await new Promise((r) => setTimeout(r, 900));
+              finish(await this.joinRoom(cleanId, attempt + 1));
+            } else {
+              this.onStatus(`Could not join (${err.type || 'offline'})`);
+              finish(false);
+            }
+          }
         });
       });
     } catch (e) {
-      this.onStatus(`Could not join lobby: ${e.message}`);
+      this.onStatus(`Could not join: ${e.message}`);
       return false;
     }
   }

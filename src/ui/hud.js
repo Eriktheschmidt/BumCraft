@@ -177,6 +177,10 @@ export class HUDController {
   }
 
   openSetupModal(closable = false) {
+    if (window.openBumCraftLobby) {
+      window.openBumCraftLobby();
+      return;
+    }
     document.getElementById('close-map-modal').classList.toggle('hidden', !closable);
     this.renderSetupModalCards();
     document.getElementById('map-modal').classList.remove('hidden');
