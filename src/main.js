@@ -215,7 +215,7 @@ const btnLobbyStart = document.getElementById('btn-lobby-start');
 const LOBBY_MAP_BG = {
   monrovia: './assets/lobby-skidrow.jpg',
   san_francisco: './assets/lobby-tenderloin.jpg',
-  pasadena: './assets/lobby-elmonte.svg?v=3',
+  pasadena: './assets/lobby-elmonte.jpg?v=4',
 };
 
 const AI_DIFF_META = {
