@@ -769,6 +769,45 @@ export function getTextures() {
     ctx.fillText('CHECK CASHING  ·  TACOS  ·  LOTTO', w * 0.5, h * 0.52);
   });
 
+  // Grimy, Dirty, Patched Scruffy Coat Texture (for The Warthog & Hans Moleman!)
+  cache.scruffyCoat = makeCanvasTexture(256, (ctx, s) => {
+    const rand = seededRand(888);
+    ctx.fillStyle = '#9c9382';
+    ctx.fillRect(0, 0, s, s);
+    // Mud & grease grime splatters
+    for (let i = 0; i < 42; i++) {
+      const gx = rand() * s;
+      const gy = rand() * s;
+      const gr = 12 + rand() * 34;
+      const g = ctx.createRadialGradient(gx, gy, 2, gx, gy, gr);
+      g.addColorStop(0, rand() > 0.4 ? 'rgba(48,36,24,0.42)' : 'rgba(65,72,42,0.34)');
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(gx - gr, gy - gr, gr * 2, gr * 2);
+    }
+    // 3 stitched mismatched fabric patches
+    const patches = [
+      { x: 26, y: 42, w: 54, h: 48, col: '#6d5843' },
+      { x: 158, y: 118, w: 62, h: 52, col: '#5a6350' },
+      { x: 54, y: 176, w: 56, h: 46, col: '#78624d' },
+    ];
+    patches.forEach((p) => {
+      ctx.fillStyle = p.col;
+      ctx.fillRect(p.x, p.y, p.w, p.h);
+      ctx.strokeStyle = '#261e16';
+      ctx.lineWidth = 3;
+      ctx.setLineDash([7, 5]);
+      ctx.strokeRect(p.x + 2, p.y + 2, p.w - 4, p.h - 4);
+      ctx.setLineDash([]);
+    });
+    // Heavy mud/dirt hem gradient at bottom
+    const hem = ctx.createLinearGradient(0, s * 0.62, 0, s);
+    hem.addColorStop(0, 'rgba(0,0,0,0)');
+    hem.addColorStop(1, 'rgba(28,22,15,0.68)');
+    ctx.fillStyle = hem;
+    ctx.fillRect(0, 0, s, s);
+  }, 1, 1, true);
+
   cache.ready = true;
   return cache;
 }
