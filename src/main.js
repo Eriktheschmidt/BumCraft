@@ -163,6 +163,8 @@ if (btnChat && chatWrapEl && chatInputEl) {
     chatWrapEl.classList.toggle('hidden');
     if (!chatWrapEl.classList.contains('hidden')) chatInputEl.focus();
   });
+}
+if (chatWrapEl && chatInputEl) {
   chatInputEl.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') {
       e.preventDefault();

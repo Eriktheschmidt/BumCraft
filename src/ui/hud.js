@@ -107,29 +107,48 @@ export class HUDController {
       if (el) el.addEventListener('pointerdown', triggerUiPop);
     });
 
-    // Top bar controls
-    document.getElementById('btn-hotkeys').addEventListener('click', () => {
-      document.getElementById('hotkeys-modal').classList.toggle('hidden');
-    });
-    document.getElementById('close-hotkeys').addEventListener('click', () => {
-      document.getElementById('hotkeys-modal').classList.add('hidden');
-    });
-    document.getElementById('btn-mute').addEventListener('click', (e) => {
-      sound.muted = !sound.muted;
-      e.target.textContent = sound.muted ? '🔇 Muted' : '🔊 SFX';
-    });
-    document.getElementById('btn-voice').addEventListener('click', (e) => {
-      sound.voiceEnabled = !sound.voiceEnabled;
-      e.target.classList.toggle('active', sound.voiceEnabled);
-      e.target.textContent = sound.voiceEnabled ? '🗣️ Voices' : '🔇 Voices';
-    });
-    document.getElementById('btn-edgepan').addEventListener('click', (e) => {
-      this.cameraCtrl.edgePanEnabled = !this.cameraCtrl.edgePanEnabled;
-      e.target.classList.toggle('active', this.cameraCtrl.edgePanEnabled);
-    });
-    document.getElementById('btn-maps').addEventListener('click', () => {
-      this.openSetupModal(true);
-    });
+    // Top bar controls (null-safe for streamlined minimal HUD)
+    const btnHotkeys = document.getElementById('btn-hotkeys');
+    if (btnHotkeys) {
+      btnHotkeys.addEventListener('click', () => {
+        document.getElementById('hotkeys-modal').classList.toggle('hidden');
+      });
+    }
+    const closeHotkeys = document.getElementById('close-hotkeys');
+    if (closeHotkeys) {
+      closeHotkeys.addEventListener('click', () => {
+        document.getElementById('hotkeys-modal').classList.add('hidden');
+      });
+    }
+    const btnMute = document.getElementById('btn-mute');
+    if (btnMute) {
+      btnMute.addEventListener('click', (e) => {
+        sound.muted = !sound.muted;
+        e.currentTarget.textContent = sound.muted ? '🔇' : '🔊';
+        e.currentTarget.title = sound.muted ? 'Unmute Audio' : 'Mute Audio';
+      });
+    }
+    const btnVoice = document.getElementById('btn-voice');
+    if (btnVoice) {
+      btnVoice.addEventListener('click', (e) => {
+        sound.voiceEnabled = !sound.voiceEnabled;
+        e.target.classList.toggle('active', sound.voiceEnabled);
+        e.target.textContent = sound.voiceEnabled ? '🗣️ Voices' : '🔇 Voices';
+      });
+    }
+    const btnEdgePan = document.getElementById('btn-edgepan');
+    if (btnEdgePan) {
+      btnEdgePan.addEventListener('click', (e) => {
+        this.cameraCtrl.edgePanEnabled = !this.cameraCtrl.edgePanEnabled;
+        e.target.classList.toggle('active', this.cameraCtrl.edgePanEnabled);
+      });
+    }
+    const btnMaps = document.getElementById('btn-maps');
+    if (btnMaps) {
+      btnMaps.addEventListener('click', () => {
+        this.openSetupModal(true);
+      });
+    }
     document.getElementById('close-map-modal').addEventListener('click', () => {
       document.getElementById('map-modal').classList.add('hidden');
     });
