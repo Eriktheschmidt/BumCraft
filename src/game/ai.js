@@ -1,11 +1,61 @@
 // Eastside Syndicate Enemy AI — harvests Cash & Scrap, trains troops, defends turf, and launches waves!
+// Supports 3 AI Difficulties: 'easy' (Chill), 'normal' (Street Smart), 'hard' (Rival Boss)
+
+const AI_PRESETS = {
+  easy: {
+    label: 'Easy (Chill)',
+    thinkInterval: 3.6,
+    firstWave: 82,
+    waveBase: 86,
+    waveMin: 56,
+    goldTrickle: 4,
+    lumberTrickle: 2,
+    maxWorkers: 3,
+    maxArmy: 9,
+    waveFraction: 0.55,
+    heroCastChance: 0.45,
+  },
+  normal: {
+    label: 'Normal (Street Smart)',
+    thinkInterval: 2.5,
+    firstWave: 55,
+    waveBase: 65,
+    waveMin: 38,
+    goldTrickle: 9,
+    lumberTrickle: 5,
+    maxWorkers: 4,
+    maxArmy: 14,
+    waveFraction: 0.75,
+    heroCastChance: 0.85,
+  },
+  hard: {
+    label: 'Hard (Rival Boss)',
+    thinkInterval: 1.65,
+    firstWave: 38,
+    waveBase: 46,
+    waveMin: 26,
+    goldTrickle: 18,
+    lumberTrickle: 10,
+    maxWorkers: 5,
+    maxArmy: 20,
+    waveFraction: 0.88,
+    heroCastChance: 1.0,
+  },
+};
 
 export class EnemyAI {
-  constructor(world) {
+  constructor(world, difficulty = 'normal') {
     this.world = world;
+    this.difficulty = AI_PRESETS[difficulty] ? difficulty : 'normal';
+    this.cfg = AI_PRESETS[this.difficulty];
     this.thinkTimer = 2.0;
-    this.waveTimer = 55; // First probing attack at ~55s
+    this.waveTimer = this.cfg.firstWave;
     this.waveCount = 0;
+
+    if (this.difficulty === 'hard') {
+      this.world.resources.ENEMY.gold += 220;
+      this.world.resources.ENEMY.lumber += 90;
+    }
   }
 
   update(dt) {
@@ -14,13 +64,13 @@ export class EnemyAI {
     this.waveTimer -= dt;
 
     if (this.thinkTimer <= 0) {
-      this.thinkTimer = 2.6;
+      this.thinkTimer = this.cfg.thinkInterval;
       this.think();
     }
 
     if (this.waveTimer <= 0) {
       this.waveCount++;
-      this.waveTimer = Math.max(38, 65 - this.waveCount * 4);
+      this.waveTimer = Math.max(this.cfg.waveMin, this.cfg.waveBase - this.waveCount * 4);
       this.launchAttackWave();
     }
   }
@@ -28,9 +78,9 @@ export class EnemyAI {
   think() {
     const w = this.world;
     const res = w.resources.ENEMY;
-    // Slight steady income trickle so AI stays lively even if mine slows
-    res.gold += 8;
-    res.lumber += 4;
+    // Steady income trickle scaled by AI difficulty
+    res.gold += this.cfg.goldTrickle;
+    res.lumber += this.cfg.lumberTrickle;
 
     const enemyBldgs = w.buildings.filter((b) => b.alive && b.faction === 'ENEMY' && b.constructed);
     const enemyUnits = w.units.filter((u) => u.alive && u.faction === 'ENEMY');
@@ -52,20 +102,20 @@ export class EnemyAI {
 
     // Train replacement workers
     const hq = enemyBldgs.find((b) => b.typeId === 'rival_hq');
-    if (hq && workers.length < 4 && hq.queue.length === 0) {
+    if (hq && workers.length < this.cfg.maxWorkers && hq.queue.length === 0) {
       w.queueTraining(hq, 'rival_hustler');
     }
 
     // Train Rogue Molemen & Back-Alley Punks at Syndicate Den
     const bar = enemyBldgs.find((b) => b.typeId === 'rival_bar');
-    if (bar && bar.queue.length < 2 && army.length < 14) {
+    if (bar && bar.queue.length < (this.difficulty === 'hard' ? 3 : 2) && army.length < this.cfg.maxArmy) {
       const choice = Math.random() < 0.62 ? 'rival_moleman' : 'rival_drifter';
       w.queueTraining(bar, choice);
     }
 
     // Enemy Hero Big Tony casts Knockout Toss if fighting nearby!
     const boss = army.find((u) => u.type.isHero);
-    if (boss && boss.spellCooldowns.power_strike <= 0 && boss.mana >= 70) {
+    if (boss && boss.spellCooldowns.power_strike <= 0 && boss.mana >= 70 && Math.random() <= this.cfg.heroCastChance) {
       if (!boss.spellLevels.power_strike) boss.spellLevels.power_strike = 1;
       const target = w.findNearestEnemy(boss.x, boss.z, 'ENEMY', 14);
       if (target && target.kind === 'unit') {
@@ -95,8 +145,8 @@ export class EnemyAI {
     if (playerBldgs.length === 0) return;
     const targetBldg = playerBldgs[Math.floor(Math.random() * playerBldgs.length)];
 
-    // Send ~75% of army on an attack-move push!
-    const attackers = army.slice(0, Math.max(3, Math.ceil(army.length * 0.75)));
+    // Send scaled fraction of army on an attack-move push!
+    const attackers = army.slice(0, Math.max(3, Math.ceil(army.length * this.cfg.waveFraction)));
     for (const unit of attackers) {
       w.orderUnit(unit, { type: 'attackMove', x: targetBldg.x, z: targetBldg.z });
     }

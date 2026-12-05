@@ -213,19 +213,32 @@
     </div>
   </div>
 
-  <!-- Clean 2-Player Online Lobby Overlay (with Funny Gritty Back-Alley Artwork Background & Press-Enter Chat!) -->
+  <!-- Unified Seamless Taraval St Lobby Overlay (2-Player Online + Play vs AI Tab + Difficulty + Press-Enter Chat!) -->
   <div id="lobby-modal" class="modal lobby-backdrop hidden">
-    <div class="modal-card lobby-card">
+    <div class="lobby-card">
       <div class="lobby-header">
         <div>
-          <h2>🔥 BUMCRAFT — 2-PLAYER LOBBY</h2>
-          <div id="lobby-status-line" class="lobby-sub">Opening room...</div>
+          <div class="lobby-brand-row">
+            <span class="lobby-brand-badge">TARAVAL ST · SF</span>
+            <h2>BUMCRAFT</h2>
+          </div>
+          <div id="lobby-status-line" class="lobby-sub">Host a 2-player room, join a friend, or switch to Play vs AI anytime.</div>
         </div>
         <div class="lobby-header-actions">
-          <span id="lobby-room-code" class="lobby-code-badge">---</span>
-          <button id="btn-copy-invite" class="top-btn">📋 Copy Invite Link</button>
-          <button id="btn-leave-lobby" class="top-btn">← Leave</button>
+          <div id="lobby-online-controls" class="lobby-online-controls">
+            <span id="lobby-room-code" class="lobby-code-badge">---</span>
+            <button id="btn-copy-invite" class="lobby-ghost-btn">📋 Copy Invite</button>
+            <input id="lobby-join-input" class="mp-code-input" type="text" placeholder="Friend code..." maxlength="24" style="width:116px;padding:4px 8px;font-size:11.5px;" />
+            <button id="btn-lobby-join" class="lobby-ghost-btn">Join</button>
+          </div>
+          <button id="btn-leave-lobby" class="lobby-ghost-btn">✕ Close</button>
         </div>
+      </div>
+
+      <!-- Mode Tabs: 2-Player Online vs Play vs AI -->
+      <div class="lobby-mode-tabs">
+        <button id="tab-lobby-online" class="lobby-mode-tab active" data-mode="online">🌐 2-Player Online</button>
+        <button id="tab-lobby-ai" class="lobby-mode-tab" data-mode="ai">🤖 Play vs AI</button>
       </div>
 
       <div class="lobby-section-label">Battleground</div>
@@ -233,6 +246,16 @@
         <button class="lobby-map-pill selected" data-map="monrovia">🔥 Skid Row, CA</button>
         <button class="lobby-map-pill" data-map="san_francisco">🌉 Tenderloin, SF</button>
         <button class="lobby-map-pill" data-map="pasadena">🏚️ El Monte, CA</button>
+      </div>
+
+      <!-- AI Difficulty Selector (shown in Play vs AI tab) -->
+      <div id="lobby-ai-diff-wrap" class="hidden">
+        <div class="lobby-section-label">AI Difficulty</div>
+        <div id="lobby-diff-pills" class="lobby-map-pills">
+          <button class="lobby-diff-pill" data-diff="easy">😌 Easy · Chill</button>
+          <button class="lobby-diff-pill selected" data-diff="normal">🔥 Normal · Street Smart</button>
+          <button class="lobby-diff-pill" data-diff="hard">💀 Hard · Rival Boss</button>
+        </div>
       </div>
 
       <div class="lobby-section-label">Players</div>
@@ -250,22 +273,24 @@
             <span class="lobby-team-dot p2"></span>
             <input id="lobby-p2-name" class="lobby-name-input" type="text" value="Waiting for friend..." maxlength="18" disabled />
           </div>
-          <div class="lobby-player-meta">Northeast Red 7-Eleven</div>
+          <div id="lobby-p2-meta" class="lobby-player-meta">Northeast Red 7-Eleven</div>
           <div id="lobby-p2-ready" class="lobby-ready-badge empty">Waiting to join...</div>
         </div>
       </div>
 
-      <div class="lobby-section-label">Lobby Chat <span class="lobby-hint">(Press Enter to type)</span></div>
-      <div class="lobby-chat-box">
-        <div id="lobby-chat-log" class="lobby-chat-log"></div>
-        <div class="lobby-chat-input-row">
-          <input id="lobby-chat-input" type="text" maxlength="160" placeholder="Press Enter to chat with your friend..." autocomplete="off" />
-          <button id="btn-lobby-send" class="top-btn">Send</button>
+      <div id="lobby-chat-section">
+        <div class="lobby-section-label">Lobby Chat <span class="lobby-hint">(Press Enter to type)</span></div>
+        <div class="lobby-chat-box">
+          <div id="lobby-chat-log" class="lobby-chat-log"></div>
+          <div class="lobby-chat-input-row">
+            <input id="lobby-chat-input" type="text" maxlength="160" placeholder="Press Enter to chat with your friend..." autocomplete="off" />
+            <button id="btn-lobby-send" class="lobby-ghost-btn">Send</button>
+          </div>
         </div>
       </div>
 
       <div class="lobby-footer">
-        <button id="btn-lobby-ready" class="lobby-ready-btn">✅ READY</button>
+        <button id="btn-lobby-ready" class="lobby-ready-btn">✅ CLICK READY</button>
         <button id="btn-lobby-start" class="primary-btn" disabled>⚔️ START GAME</button>
       </div>
     </div>

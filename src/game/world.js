@@ -52,8 +52,8 @@ export class GameWorld {
     this.floatingTexts = [];
 
     this.resources = {
-      PLAYER: { gold: 500, lumber: 180, upgradeLevel: 0, heroSummonedOnce: false, chosenHeroId: null },
-      ENEMY: { gold: 500, lumber: 180, upgradeLevel: 0, heroSummonedOnce: false, chosenHeroId: null },
+      PLAYER: { gold: 500, lumber: 180, upgradeLevel: 0, upgrades: {}, heroSummonedOnce: false, chosenHeroId: null },
+      ENEMY: { gold: 500, lumber: 180, upgradeLevel: 0, upgrades: {}, heroSummonedOnce: false, chosenHeroId: null },
     };
 
     this.stats = {
@@ -85,6 +85,14 @@ export class GameWorld {
   notify(text, type = 'info', pos = null) {
     if (pos) this.lastAlertPos = { x: pos.x, z: pos.z };
     if (this.callbacks.onAlert) this.callbacks.onAlert(text, type, pos);
+  }
+
+  getUpgradeLevel(faction, upgradeId) {
+    const res = this.resources[faction];
+    if (!res) return 0;
+    if (res.upgrades && typeof res.upgrades[upgradeId] === 'number') return res.upgrades[upgradeId];
+    if (upgradeId === 'street_gear') return res.upgradeLevel || 0;
+    return 0;
   }
 
   getFood(faction) {
@@ -291,7 +299,12 @@ export class GameWorld {
     mesh.position.set(x, y, z);
     this.group.add(mesh);
 
-    const upg = this.resources[effFaction]?.upgradeLevel || 0;
+    const atkLvl = this.getUpgradeLevel(effFaction, 'street_gear');
+    const cardLvl = this.getUpgradeLevel(effFaction, 'cardboard_armor');
+    const furyLvl = this.getUpgradeLevel(effFaction, 'bottle_fury');
+    const bonusHp = cardLvl * 50;
+    const bonusArmor = cardLvl * 2;
+    const bonusDmg = atkLvl * 4 + (typeId === 'warthog' ? furyLvl * 6 : 0);
     const unit = {
       id: forceId || `unit_${nextEntityId++}`,
       kind: 'unit',
@@ -302,12 +315,12 @@ export class GameWorld {
       z,
       y,
       rotation: 0,
-      hp: type.maxHp,
-      maxHp: type.maxHp,
+      hp: type.maxHp + bonusHp,
+      maxHp: type.maxHp + bonusHp,
       mana: type.maxMana || 0,
       maxMana: type.maxMana || 0,
-      armor: type.armor + upg,
-      damage: type.damage + upg * 3,
+      armor: type.armor + bonusArmor,
+      damage: type.damage + bonusDmg,
       radius: type.radius,
       alive: true,
       selected: false,
@@ -376,6 +389,8 @@ export class GameWorld {
     }
     this.group.add(mesh);
 
+    const tarpLvl = this.getUpgradeLevel(effFaction, 'blue_tarps');
+    const bMaxHp = type.maxHp + tarpLvl * 250;
     const b = {
       id: forceId || `bldg_${nextEntityId++}`,
       kind: 'building',
@@ -387,9 +402,9 @@ export class GameWorld {
       y,
       rotationY,
       radius: type.isWall ? 1.05 : type.size * 0.72,
-      hp: constructed ? type.maxHp : Math.max(40, type.maxHp * 0.12),
-      maxHp: type.maxHp,
-      armor: type.armor,
+      hp: constructed ? bMaxHp : Math.max(40, bMaxHp * 0.12),
+      maxHp: bMaxHp,
+      armor: type.armor + tarpLvl * 3,
       constructed,
       buildProgress: constructed ? 1 : 0.04,
       buildParts,
@@ -612,14 +627,15 @@ export class GameWorld {
     const upg = UPGRADES[upgradeId];
     if (!upg) return false;
     const res = this.resources[building.faction];
-    if (res.upgradeLevel >= upg.maxLevel) {
-      if (building.faction === 'PLAYER') this.notify('Street Gear is already maxed!', 'info');
+    const curLvl = this.getUpgradeLevel(building.faction, upgradeId);
+    if (curLvl >= upg.maxLevel) {
+      if (building.faction === this.localFaction) this.notify(`${upg.name} is already maxed!`, 'info');
       return false;
     }
-    if (building.queue.some((q) => q.kind === 'upgrade')) return false;
+    if (building.queue.some((q) => q.kind === 'upgrade' && q.id === upgradeId)) return false;
     if (res.gold < upg.goldCost || res.lumber < upg.lumberCost) {
-      if (building.faction === 'PLAYER') {
-        this.notify('Not enough Cash or Scrap for upgrade!', 'danger');
+      if (building.faction === this.localFaction) {
+        this.notify('Not enough Cans or Newspapers for upgrade!', 'danger');
         sound.error();
       }
       return false;
@@ -632,7 +648,7 @@ export class GameWorld {
       remaining: upg.researchTime,
       total: upg.researchTime,
     });
-    if (building.faction === 'PLAYER') sound.click();
+    if (building.faction === this.localFaction) sound.click();
     return true;
   }
 
@@ -834,15 +850,16 @@ export class GameWorld {
       if (item.bonusArmor) bonusArmor += item.bonusArmor;
       if (item.bonusDamage) bonusDmg += item.bonusDamage;
     }
-    const upg = this.resources[hero.faction]?.upgradeLevel || 0;
+    const atkLvl = this.getUpgradeLevel(hero.faction, 'street_gear');
+    const cardLvl = this.getUpgradeLevel(hero.faction, 'cardboard_armor');
     const lvlBonus = hero.level - 1;
     const oldMax = hero.maxHp;
-    hero.maxHp = hero.type.maxHp + lvlBonus * 70 + bonusHp;
+    hero.maxHp = hero.type.maxHp + lvlBonus * 70 + bonusHp + cardLvl * 50;
     if (hero.maxHp > oldMax) hero.hp += hero.maxHp - oldMax;
     hero.hp = Math.min(hero.hp, hero.maxHp);
     hero.maxMana = hero.type.maxMana + lvlBonus * 30;
-    hero.armor = hero.type.armor + Math.floor(lvlBonus * 0.7) + bonusArmor + upg;
-    hero.damage = hero.type.damage + lvlBonus * 5 + bonusDmg + upg * 3;
+    hero.armor = hero.type.armor + Math.floor(lvlBonus * 0.7) + bonusArmor + cardLvl * 2;
+    hero.damage = hero.type.damage + lvlBonus * 5 + bonusDmg + atkLvl * 4;
   }
 
   grantHeroXP(x, z, faction, xpAmount) {
@@ -1740,29 +1757,59 @@ export class GameWorld {
             }
           } else if (cur.kind === 'upgrade') {
             const res = this.resources[b.faction];
-            res.upgradeLevel++;
-            for (const u of this.units) {
-              if (u.alive && u.faction === b.faction) {
-                u.damage += 3;
-                u.armor += 1;
+            if (!res.upgrades) res.upgrades = {};
+            const upg = UPGRADES[cur.id];
+            const nextLvl = (res.upgrades[cur.id] || 0) + 1;
+            res.upgrades[cur.id] = nextLvl;
+            if (cur.id === 'street_gear') res.upgradeLevel = nextLvl;
+
+            if (cur.id === 'street_gear') {
+              for (const u of this.units) {
+                if (u.alive && u.faction === b.faction) u.damage += 4;
+              }
+            } else if (cur.id === 'cardboard_armor') {
+              for (const u of this.units) {
+                if (u.alive && u.faction === b.faction) {
+                  u.armor += 2;
+                  u.maxHp += 50;
+                  u.hp += 50;
+                }
+              }
+            } else if (cur.id === 'blue_tarps') {
+              for (const fb of this.buildings) {
+                if (fb.alive && fb.faction === b.faction) {
+                  fb.maxHp += 250;
+                  fb.hp += 250;
+                  fb.armor += 3;
+                }
+              }
+            } else if (cur.id === 'bottle_fury') {
+              for (const u of this.units) {
+                if (u.alive && u.faction === b.faction && u.typeId === 'warthog') {
+                  u.damage += 6;
+                }
               }
             }
-            if (b.faction === 'PLAYER') {
+
+            if (b.faction === this.localFaction && upg) {
               sound.levelUp();
-              this.notify(`Heavy Street Gear Lv.${res.upgradeLevel} complete! (+3 Atk, +1 Armor)`, 'gold', b);
+              this.notify(`${upg.icon} ${upg.name} Lv.${nextLvl} complete!`, 'gold', b);
             }
           }
         }
       }
 
-      // Defensive Tower Auto-Attack
+      // Defensive Tower Auto-Attack (boosted by High-Proof 40oz Bottle Toss!)
       if (b.type.damage) {
         b.attackTimer = Math.max(0, b.attackTimer - dt);
         if (b.attackTimer <= 0) {
-          const target = this.findNearestEnemy(b.x, b.z, b.faction, b.type.attackRange);
+          const furyLvl = b.typeId === 'lookout_tower' ? this.getUpgradeLevel(b.faction, 'bottle_fury') : 0;
+          const range = b.type.attackRange + furyLvl * 2.5;
+          const dmg = b.type.damage + furyLvl * 8;
+          const target = this.findNearestEnemy(b.x, b.z, b.faction, range);
           if (target) {
             b.attackTimer = b.type.attackCooldown;
-            this.spawnProjectile(b, target, b.type.projectile || 'bottle', b.type.damage);
+            this.spawnProjectile(b, target, b.type.projectile || 'bottle', dmg);
           }
         }
       }
@@ -2632,7 +2679,8 @@ export class GameWorld {
         }
         if (u.gatherTimer >= 1.55) {
           u.gatherTimer = 0;
-          const take = Math.min(u.type.carryGold || 10, mine.gold);
+          const magBonus = this.getUpgradeLevel(u.faction, 'can_magnets') * 5;
+          const take = Math.min((u.type.carryGold || 10) + magBonus, mine.gold);
           mine.gold -= take;
           u.carryType = 'gold';
           u.carryAmount = take;
@@ -2692,7 +2740,8 @@ export class GameWorld {
         }
         if (u.gatherTimer >= 2.1) {
           u.gatherTimer = 0;
-          const take = Math.min(u.type.carryLumber || 10, tree.lumber);
+          const magBonus = this.getUpgradeLevel(u.faction, 'can_magnets') * 5;
+          const take = Math.min((u.type.carryLumber || 10) + magBonus, tree.lumber);
           tree.lumber -= take;
           u.carryType = 'lumber';
           u.carryAmount = take;
@@ -3012,7 +3061,8 @@ export class GameWorld {
     const dist = Math.hypot(dx, dz);
     if (dist <= 0.05) return true;
 
-    const speed = u.type.moveSpeed * (u.hasteTimer > 0 ? 1.35 : 1.0);
+    const wd40Mult = 1 + this.getUpgradeLevel(u.faction, 'greased_wheels') * 0.15;
+    const speed = u.type.moveSpeed * wd40Mult * (u.hasteTimer > 0 ? 1.35 : 1.0);
     const step = Math.min(dist, speed * dt);
     const nx = u.x + (dx / dist) * step;
     const nz = u.z + (dz / dist) * step;

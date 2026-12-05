@@ -997,7 +997,11 @@ export class InputController {
 
   // === KEYBOARD (100% CLASSIC WARCRAFT III HOTKEYS!) ===
   handleKeyDown(e) {
-    // Pause all RTS hotkeys while typing in the in-game Chat box!
+    // Pause all RTS hotkeys while Lobby or Map Setup modal is open, or typing in any input!
+    const lobbyOpen = !document.getElementById('lobby-modal')?.classList.contains('hidden');
+    const mapModalOpen = !document.getElementById('map-modal')?.classList.contains('hidden');
+    if (lobbyOpen || mapModalOpen) return;
+
     const chatInput = document.getElementById('chat-input');
     const chatWrap = document.getElementById('chat-input-wrap');
     if (document.activeElement === chatInput) {
@@ -1009,9 +1013,10 @@ export class InputController {
       }
       return;
     }
+    if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
 
     // Classic Warcraft III Enter-to-Chat!
-    if (e.key === 'Enter' && document.getElementById('map-modal')?.classList.contains('hidden')) {
+    if (e.key === 'Enter') {
       e.preventDefault();
       if (chatWrap && chatInput) {
         chatWrap.classList.remove('hidden');

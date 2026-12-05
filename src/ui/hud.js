@@ -367,17 +367,23 @@ export class HUDController {
         }
       }
 
-      // Upgrades (Pawn Shop -> Heavy Street Gear)
-      (primary.type.upgrades || []).forEach((upgId) => {
+      // Upgrades (Pawn Shop -> 6 Funny Homeless Street Upgrades!)
+      const upgSlots = [0, 1, 2, 4, 5, 6, 8, 9, 10];
+      (primary.type.upgrades || []).forEach((upgId, idx) => {
         const upg = UPGRADES[upgId];
-        const lvl = this.world.resources[mine].upgradeLevel;
-        slots[8] = {
+        if (!upg) return;
+        const lvl = this.world.getUpgradeLevel ? this.world.getUpgradeLevel(mine, upgId) : 0;
+        const queued = primary.queue.some((q) => q.kind === 'upgrade' && q.id === upgId);
+        const maxed = lvl >= upg.maxLevel;
+        const slotIdx = upgSlots[idx] ?? idx;
+        slots[slotIdx] = {
           icon: upg.icon,
-          label: `Gear Lv.${Math.min(upg.maxLevel, lvl + 1)}`,
+          label: maxed ? `${upg.shortLabel || upg.name} MAX` : `${upg.shortLabel || upg.name} ${lvl + 1}`,
           hotkey: upg.hotkey,
-          disabled: lvl >= upg.maxLevel,
+          levelBadge: `${lvl}/${upg.maxLevel}`,
+          disabled: maxed || queued,
           tooltipTitle: `${upg.name} (${upg.hotkey}) — Lv.${lvl}/${upg.maxLevel}`,
-          costs: `🥫 ${upg.goldCost} &nbsp;📰 ${upg.lumberCost}`,
+          costs: maxed ? 'MAXED OUT' : `🥫 ${upg.goldCost} &nbsp;📰 ${upg.lumberCost}`,
           desc: upg.desc,
           action: () => {
             if (this.world.isGuest && this.input.sendNetCmd) {
