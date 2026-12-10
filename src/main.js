@@ -1121,8 +1121,10 @@ function startMatch(mapId = 'monrovia', heroId = 'jason_schmidt', netOpts = {}) 
 
   sound.horn();
   if (world.isMultiplayer) {
+    const brandNames = { seven_eleven: '7-Eleven', lawson: 'Lawson', family_mart: 'FamilyMart' };
+    const myStore = brandNames[world.teamBrand?.[world.localFaction]] || '7-Eleven';
     hud.pushAlert(
-      `2-Player PvP on ${mapConfig.name}! You control the ${world.localFaction === 'ENEMY' ? 'Northeast Crimson' : 'Southwest Blue'} 7-Eleven!`,
+      `2-Player PvP on ${mapConfig.name}! You control the ${world.localFaction === 'ENEMY' ? 'Northeast' : 'Southwest'} ${myStore}!`,
       'gold'
     );
   }

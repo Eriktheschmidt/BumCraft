@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { FACTIONS } from '../data/roster.js?v=16';
+import { FACTIONS, KONBINI_THEMES } from '../data/roster.js?v=16';
 import { getTextures } from './textures.js?v=16';
 
 // Stylized AAA Warcraft III × California 3D Models
@@ -207,19 +207,20 @@ export function createSelectionRing(radius, colorHex = 0x3dff7a) {
   return pivot;
 }
 
-export function createUnitMesh(unitType, factionOverride = null, localFaction = 'PLAYER') {
+export function createUnitMesh(unitType, factionOverride = null, localFaction = 'PLAYER', teamBrand = null) {
   const root = new THREE.Group();
   const body = new THREE.Group();
   root.add(body);
 
   const tex = getTextures();
   const effFaction = factionOverride || unitType.faction;
+  const brandTheme = teamBrand && effFaction !== 'NEUTRAL' ? KONBINI_THEMES[teamBrand] : null;
   const factionColor =
     unitType.heroColor ??
-    (FACTIONS[effFaction]?.color ?? 0x888888);
+    (brandTheme?.color ?? FACTIONS[effFaction]?.color ?? 0x888888);
   const accentColor =
     unitType.heroAccent ??
-    (FACTIONS[effFaction]?.accent ?? 0xf4c44e);
+    (brandTheme?.accent ?? FACTIONS[effFaction]?.accent ?? 0xf4c44e);
 
   const skinMat = stdMat(0xf1c29b, 0.72, 0.04);
   const teamMat = stdMat(factionColor, 0.52, 0.22);
@@ -1661,8 +1662,9 @@ export function createBuildingMesh(bType, factionOverride = null, localFaction =
 
   const tex = getTextures();
   const effFaction = factionOverride || bType.faction;
-  const factionColor = FACTIONS[effFaction]?.color ?? 0x888888;
-  const accentColor = FACTIONS[effFaction]?.accent ?? 0xf4c44e;
+  const brandTheme = hqBrand && effFaction !== 'NEUTRAL' ? KONBINI_THEMES[hqBrand] : null;
+  const factionColor = brandTheme?.color ?? FACTIONS[effFaction]?.color ?? 0x888888;
+  const accentColor = brandTheme?.accent ?? FACTIONS[effFaction]?.accent ?? 0xf4c44e;
 
   const teamMat = stdMat(factionColor, 0.58, 0.18, 0x000000, 0, tex.shingles, tex.shinglesBump, 0.1);
   const accentMat = stdMat(accentColor, 0.42, 0.38);

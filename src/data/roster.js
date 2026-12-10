@@ -25,6 +25,39 @@ export const FACTIONS = {
   },
 };
 
+export const KONBINI_THEMES = {
+  seven_eleven: {
+    id: 'seven_eleven',
+    name: '7-Eleven',
+    badge: '🏪 7-ELEVEN',
+    color: 0xf97316,
+    hex: '#f97316',
+    accent: 0xdc2626,
+    accentHex: '#dc2626',
+    unitHex: '#fb923c',
+  },
+  lawson: {
+    id: 'lawson',
+    name: 'Lawson',
+    badge: '🏪 LAWSON',
+    color: 0x006cb7,
+    hex: '#0284c7',
+    accent: 0x38bdf8,
+    accentHex: '#38bdf8',
+    unitHex: '#38bdf8',
+  },
+  family_mart: {
+    id: 'family_mart',
+    name: 'FamilyMart',
+    badge: '🏪 FAMILYMART',
+    color: 0x00a651,
+    hex: '#00a651',
+    accent: 0x009fe3,
+    accentHex: '#009fe3',
+    unitHex: '#22c55e',
+  },
+};
+
 export const ITEMS = {
   street_tacos: {
     id: 'street_tacos',

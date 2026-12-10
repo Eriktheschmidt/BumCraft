@@ -2,6 +2,7 @@ import {
   BUILDING_TYPES,
   HERO_IDS,
   HERO_SPELLS,
+  KONBINI_THEMES,
   MAP_SIZE,
   MAPS,
   UNIT_TYPES,
@@ -696,6 +697,15 @@ export class HUDController {
     const food = this.world.getFood(mine);
     const upkeep = this.world.getUpkeep(mine);
 
+    const mineTheme = KONBINI_THEMES[this.world.teamBrand?.[mine]];
+    const brandBadge = document.querySelector('.brand-badge');
+    if (brandBadge && mineTheme) {
+      brandBadge.textContent = mineTheme.badge;
+      brandBadge.style.borderColor = mineTheme.hex;
+      brandBadge.style.color = '#ffffff';
+      brandBadge.style.background = `linear-gradient(135deg, ${mineTheme.hex}cc, ${mineTheme.accentHex}99)`;
+    }
+
     document.getElementById('current-map-label').textContent = this.world.mapConfig.name;
     document.getElementById('res-gold').textContent = Math.floor(res.gold);
     document.getElementById('res-lumber').textContent = Math.floor(res.lumber);
@@ -1058,10 +1068,17 @@ export class HUDController {
     // Fog of War overlay drawn directly from terrain fog canvas!
     ctx.drawImage(this.world.terrain.fogCanvas, 0, 0, W, H);
 
-    // Buildings
+    // Buildings (colored by each team's 7-Eleven / Lawson / FamilyMart theme!)
+    const p1Theme = KONBINI_THEMES[this.world.teamBrand?.PLAYER];
+    const p2Theme = KONBINI_THEMES[this.world.teamBrand?.ENEMY];
     for (const b of this.world.buildings) {
       if (!b.alive || !b.mesh.visible) continue;
-      ctx.fillStyle = b.faction === 'PLAYER' ? '#3ba3ff' : '#ff4545';
+      ctx.fillStyle =
+        b.faction === 'PLAYER'
+          ? p1Theme?.hex || '#3ba3ff'
+          : b.faction === 'ENEMY'
+          ? p2Theme?.hex || '#ff4545'
+          : '#a8a29e';
       ctx.fillRect(toX(b.x) - 3.5, toY(b.z) - 3.5, 7, 7);
     }
 
@@ -1070,9 +1087,9 @@ export class HUDController {
       if (!u.alive || !u.mesh.visible) continue;
       ctx.fillStyle =
         u.faction === 'PLAYER'
-          ? u.type.isHero ? '#ffe055' : '#4dff88'
+          ? u.type.isHero ? '#ffe055' : p1Theme?.unitHex || '#4dff88'
           : u.faction === 'ENEMY'
-          ? '#ff4545'
+          ? p2Theme?.unitHex || '#ff4545'
           : '#e5a93c';
       const sz = u.type.isHero ? 5 : 3;
       ctx.fillRect(toX(u.x) - sz / 2, toY(u.z) - sz / 2, sz, sz);

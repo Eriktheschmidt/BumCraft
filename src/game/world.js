@@ -376,7 +376,8 @@ export class GameWorld {
     const type = UNIT_TYPES[typeId];
     if (!type) return null;
     const effFaction = factionOverride || type.faction;
-    const mesh = createUnitMesh(type, effFaction, this.localFaction);
+    const teamBrand = this.teamBrand?.[effFaction] || null;
+    const mesh = createUnitMesh(type, effFaction, this.localFaction, teamBrand);
     const y = this.terrain.getHeight(x, z);
     mesh.position.set(x, y, z);
     this.group.add(mesh);
