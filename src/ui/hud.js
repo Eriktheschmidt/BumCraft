@@ -829,7 +829,7 @@ export class HUDController {
     } else {
       singleView.classList.remove('hidden');
       multiView.classList.add('hidden');
-      document.getElementById('unit-name').textContent = primary.isGate ? 'Fence Gate' : primary.type.name;
+      document.getElementById('unit-name').textContent = primary.isGate ? 'Fence Gate' : (primary.customName || primary.type.name);
       document.getElementById('unit-title').textContent =
         primary.kind === 'building' && !primary.constructed
           ? `Building... ${Math.round(primary.buildProgress * 100)}%`

@@ -81,6 +81,14 @@ export class GameWorld {
     this.lastAttackAlertTime = 0;
     this.gameOver = null; // 'VICTORY' | 'DEFEAT' | null
 
+    // Randomly assign each team a distinct Convenience Store HQ brand (7-Eleven, Lawson, or FamilyMart)
+    const brands = ['seven_eleven', 'lawson', 'family_mart'];
+    for (let i = brands.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [brands[i], brands[j]] = [brands[j], brands[i]];
+    }
+    this.teamBrand = { PLAYER: brands[0], ENEMY: brands[1] };
+
     this.setupMapEntities();
   }
 
@@ -444,7 +452,8 @@ export class GameWorld {
     const type = BUILDING_TYPES[typeId];
     if (!type) return null;
     const effFaction = factionOverride || type.faction;
-    const mesh = createBuildingMesh(type, effFaction, this.localFaction);
+    const hqBrand = this.teamBrand?.[effFaction] || 'seven_eleven';
+    const mesh = createBuildingMesh(type, effFaction, this.localFaction, hqBrand);
     const y = this.terrain.getHeight(x, z);
     mesh.position.set(x, y, z);
     mesh.rotation.y = rotationY;
@@ -475,11 +484,13 @@ export class GameWorld {
 
     const tarpLvl = this.getUpgradeLevel(effFaction, 'blue_tarps');
     const bMaxHp = type.maxHp + tarpLvl * 250;
+    const brandLabels = { seven_eleven: '7-Eleven', lawson: 'Lawson', family_mart: 'FamilyMart' };
     const b = {
       id: forceId || `bldg_${nextEntityId++}`,
       kind: 'building',
       typeId,
       type,
+      customName: typeId === 'crew_hq' || typeId === 'rival_hq' ? brandLabels[hqBrand] || type.name : null,
       faction: effFaction,
       x,
       z,

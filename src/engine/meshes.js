@@ -1612,7 +1612,49 @@ export function createUnitMesh(unitType, factionOverride = null, localFaction = 
   return root;
 }
 
-export function createBuildingMesh(bType, factionOverride = null, localFaction = 'PLAYER') {
+const _hqSignCache = {};
+function getKonbiniSignTex(brand, fallbackTex) {
+  if (brand === 'seven_eleven' || !brand) return fallbackTex;
+  if (_hqSignCache[brand]) return _hqSignCache[brand];
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 192;
+  const ctx = c.getContext('2d');
+  if (brand === 'lawson') {
+    ctx.fillStyle = '#006cb7';
+    ctx.fillRect(0, 0, c.width, c.height);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(10, 10, c.width - 20, c.height - 20);
+    ctx.fillStyle = '#006cb7';
+    ctx.fillRect(18, 18, c.width - 36, c.height - 36);
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = '900 76px Arial Black, Impact, sans-serif';
+    ctx.fillText('LAWSON', c.width / 2, 78);
+    ctx.fillStyle = '#7dd3fc';
+    ctx.font = '800 30px Arial, sans-serif';
+    ctx.fillText('STATION · OPEN 24 HOURS', c.width / 2, 140);
+  } else if (brand === 'family_mart') {
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, c.width, c.height);
+    ctx.fillStyle = '#00a651';
+    ctx.fillRect(0, 0, c.width, 34);
+    ctx.fillStyle = '#009fe3';
+    ctx.fillRect(0, c.height - 34, c.width, 34);
+    ctx.fillStyle = '#0078b5';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = '900 66px Arial Black, sans-serif';
+    ctx.fillText('FamilyMart', c.width / 2, c.height / 2 + 2);
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  _hqSignCache[brand] = t;
+  return t;
+}
+
+export function createBuildingMesh(bType, factionOverride = null, localFaction = 'PLAYER', hqBrand = 'seven_eleven') {
   const root = new THREE.Group();
   const body = new THREE.Group();
   root.add(body);
@@ -1673,13 +1715,22 @@ export function createBuildingMesh(bType, factionOverride = null, localFaction =
   root.add(scaffold);
   root.userData.scaffold = scaffold;
 
-  if (bType.id === 'crew_hq') {
-    // CLEAN, ICONIC CALIFORNIA 7-ELEVEN CORNER MART & RECYCLING HQ (Zero overlapping signs or props!)
+  if (bType.id === 'crew_hq' || bType.id === 'rival_hq') {
+    // CLEAN, ICONIC KONBINI / CORNER MART HQ — Randomly 7-Eleven, Lawson, or FamilyMart per team!
+    const brand = hqBrand || 'seven_eleven';
+    const palettes = {
+      seven_eleven: { s1: 0xf97316, s2: 0x00875a, s3: 0xdc2626, vend: 0xdc2626, cup: 0x2563eb, lid: 0x22c55e, straw: 0xdc2626 },
+      lawson: { s1: 0x006cb7, s2: 0xf8fafc, s3: 0x0284c7, vend: 0x006cb7, cup: 0x006cb7, lid: 0xf8fafc, straw: 0x38bdf8 },
+      family_mart: { s1: 0x00a651, s2: 0xf8fafc, s3: 0x009fe3, vend: 0x00a651, cup: 0x00a651, lid: 0x009fe3, straw: 0xffffff },
+    };
+    const pal = palettes[brand] || palettes.seven_eleven;
+
     const stuccoMat = stdMat(0xf5efe0, 0.82, 0.04, 0x000000, 0, tex.stucco);
     const roofDeckMat = stdMat(0x4b525c, 0.9, 0.08);
-    const martGreen = stdMat(0x00875a, 0.38, 0.12);
-    const martOrange = stdMat(0xf97316, 0.38, 0.12);
-    const martRed = stdMat(0xdc2626, 0.38, 0.12);
+    const stripeMat1 = stdMat(pal.s1, 0.38, 0.12);
+    const stripeMat2 = stdMat(pal.s2, 0.38, 0.12);
+    const stripeMat3 = stdMat(pal.s3, 0.38, 0.12);
+    const vendMat = stdMat(pal.vend, 0.38, 0.12);
     const glassMat = stdMat(0xbbeeff, 0.12, 0.3, 0x38bdf8, 0.45);
     const frameMat = stdMat(0x94a3b8, 0.4, 0.65);
 
@@ -1690,12 +1741,12 @@ export function createBuildingMesh(bType, factionOverride = null, localFaction =
     const roofDeck = new THREE.Mesh(new THREE.BoxGeometry(s * 1.5, 0.16, s * 1.28), roofDeckMat);
     roofDeck.position.y = 3.44;
 
-    // Crisp iconic 3-stripe 7-Eleven wrap-around fascia canopy!
-    const stripeOrange = new THREE.Mesh(new THREE.BoxGeometry(s * 1.6, 0.24, s * 1.38), martOrange);
+    // Crisp iconic 3-stripe wrap-around fascia canopy matching the team's convenience store!
+    const stripeOrange = new THREE.Mesh(new THREE.BoxGeometry(s * 1.6, 0.24, s * 1.38), stripeMat1);
     stripeOrange.position.y = 2.74;
-    const stripeGreen = new THREE.Mesh(new THREE.BoxGeometry(s * 1.62, 0.36, s * 1.4), martGreen);
+    const stripeGreen = new THREE.Mesh(new THREE.BoxGeometry(s * 1.62, 0.36, s * 1.4), stripeMat2);
     stripeGreen.position.y = 3.04;
-    const stripeRed = new THREE.Mesh(new THREE.BoxGeometry(s * 1.6, 0.2, s * 1.38), martRed);
+    const stripeRed = new THREE.Mesh(new THREE.BoxGeometry(s * 1.6, 0.2, s * 1.38), stripeMat3);
     stripeRed.position.y = 3.32;
 
     // Clean recessed glass storefront with neat aluminum mullions & double entry doors
@@ -1709,15 +1760,15 @@ export function createBuildingMesh(bType, factionOverride = null, localFaction =
       body.add(bar);
     });
 
-    // Neat sidewalk vending machine (left) & recycling drop-off bin (right) — flush front glass, zero floating geometry!
-    const vending = new THREE.Mesh(new THREE.BoxGeometry(0.82, 1.52, 0.62), martRed);
+    // Neat sidewalk vending machine (left) & recycling drop-off bin (right)
+    const vending = new THREE.Mesh(new THREE.BoxGeometry(0.82, 1.52, 0.62), vendMat);
     vending.position.set(-2.35, 0.98, s * 0.72);
     const vendGlow = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.84, 0.06), windowMat);
     vendGlow.position.set(-2.35, 1.08, s * 0.72 + 0.31);
     const recycleBin = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.96, 0.72), teamMat);
     recycleBin.position.set(2.35, 0.7, s * 0.72);
 
-    // Cleanly separated rooftop layout: AC unit on back-left, spinning Slurpee on back-right!
+    // Cleanly separated rooftop layout: AC unit on back-left, spinning drink cup on back-right!
     const acUnit = new THREE.Mesh(new THREE.BoxGeometry(1.25, 0.62, 1.08), frameMat);
     acUnit.position.set(-1.75, 3.82, -1.05);
     const acFan = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.38, 0.08, 10), stdMat(0x1f242c, 0.5, 0.7));
@@ -1726,25 +1777,25 @@ export function createBuildingMesh(bType, factionOverride = null, localFaction =
     const slurpee = new THREE.Group();
     const ped = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.68, 0.22, 12), stuccoMat);
     ped.position.y = 0.11;
-    const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.44, 1.32, 14), stdMat(0x2563eb, 0.24, 0.35, 0x1d4ed8, 0.3));
+    const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.44, 1.32, 14), stdMat(pal.cup, 0.24, 0.35, pal.cup, 0.3));
     cup.position.y = 0.86;
     const cupBand = new THREE.Mesh(new THREE.CylinderGeometry(0.57, 0.52, 0.24, 14), stdMat(0xffffff, 0.5));
     cupBand.position.y = 0.92;
     const domeLid = new THREE.Mesh(
       new THREE.SphereGeometry(0.64, 14, 10, 0, Math.PI * 2, 0, Math.PI / 2),
-      stdMat(0x22c55e, 0.18, 0.15, 0x16a34a, 0.55)
+      stdMat(pal.lid, 0.18, 0.15, pal.lid, 0.4)
     );
     domeLid.position.y = 1.52;
-    const straw = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.88, 8), martRed);
+    const straw = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.88, 8), stdMat(pal.straw, 0.35, 0.15));
     straw.position.set(0.15, 2.08, 0);
     straw.rotation.z = -0.22;
     slurpee.add(ped, cup, cupBand, domeLid, straw);
-    // Positioned cleanly on the back-right corner of the roof — 100% clear of the front sign!
     slurpee.position.set(1.85, 3.52, -1.05);
     root.userData.beacon = slurpee;
 
-    // Crisp 7-ELEVEN Backlit Sign mounted cleanly on the front canopy fascia (ZERO overlap with roof props!)
-    const martBillboard = createFramedBillboard(3.4, 1.35, tex.cornerMartSign);
+    // Crisp Backlit Convenience Store Sign (7-ELEVEN / LAWSON / FamilyMart) mounted cleanly on the front canopy!
+    const signTex = getKonbiniSignTex(brand, tex.cornerMartSign);
+    const martBillboard = createFramedBillboard(3.4, 1.35, signTex);
     martBillboard.position.set(0, 3.72, s * 0.72);
     martBillboard.rotation.x = -0.26;
 
@@ -1752,27 +1803,6 @@ export function createBuildingMesh(bType, factionOverride = null, localFaction =
       store, roofDeck, stripeOrange, stripeGreen, stripeRed, storefront, doorHeader,
       vending, vendGlow, recycleBin, acUnit, acFan, slurpee, martBillboard
     );
-  } else if (bType.id === 'rival_hq') {
-    // Eastside Syndicate Neon Fortress HQ
-    const base = new THREE.Mesh(new THREE.BoxGeometry(s * 1.48, 2.85, s * 1.38), concreteMat);
-    base.position.y = 1.42;
-    const upper = new THREE.Mesh(new THREE.BoxGeometry(s * 0.98, 2.25, s * 0.92), brickMat);
-    upper.position.y = 3.85;
-    const roofTrim = new THREE.Mesh(new THREE.BoxGeometry(s * 1.08, 0.36, s * 1.02), teamMat);
-    roofTrim.position.y = 5.05;
-    const neonStrip = new THREE.Mesh(
-      new THREE.BoxGeometry(s * 1.52, 0.16, s * 1.42),
-      stdMat(0xff4545, 0.2, 0.2, 0xff2222, 1.65)
-    );
-    neonStrip.position.y = 2.82;
-    const flagpole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 3.2, 8), stdMat(0xe2e8f0, 0.25, 0.85));
-    flagpole.position.set(1.2, 6.3, 0.6);
-    const flag = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.85, 0.08), teamMat);
-    flag.position.set(1.98, 7.25, 0.6);
-    root.userData.flag = flag;
-    const awning = new THREE.Mesh(new THREE.BoxGeometry(2.7, 0.45, 1.15), accentMat);
-    awning.position.set(0, 1.92, s * 0.74);
-    body.add(base, upper, roofTrim, neonStrip, flagpole, flag, awning);
   } else if (bType.id === 'crash_pad') {
     const walls = new THREE.Mesh(new THREE.BoxGeometry(s * 1.3, 1.8, s * 1.2), stdMat(0xd6c7ab, 0.85, 0.04, 0x000000, 0, tex.stucco));
     walls.position.y = 0.9;
