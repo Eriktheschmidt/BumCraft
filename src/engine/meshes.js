@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { FACTIONS } from '../data/roster.js';
-import { getTextures } from './textures.js';
+import { FACTIONS } from '../data/roster.js?v=16';
+import { getTextures } from './textures.js?v=16';
 
 // Stylized AAA Warcraft III × California 3D Models
 // Features: Articulated twin legs/boots, arms, glowing neon trim, bump-mapped PBR brickwork/cobble/shingles,
@@ -240,117 +240,295 @@ export function createUnitMesh(unitType, factionOverride = null, localFaction = 
   let wheels = [];
 
   if (unitType.id === 'hans_moleman' || unitType.id === 'rival_moleman') {
-    // HANS MOLEMAN: older, roundish, bearded & serious — worn beanie cap, oversized dirty patched trench coat, hand-stitched pants seam in the back, thick glasses & gnarled cane!
-    const coatMat =
-      unitType.id === 'hans_moleman'
-        ? stdMat(0x7c7456, 0.92, 0.02, 0x000000, 0, tex.scruffyCoat)
-        : stdMat(0x8a4545, 0.92, 0.02, 0x000000, 0, tex.scruffyCoat);
-    const patchMat = stdMat(0x524839, 0.94);
-    const pantsMat = stdMat(0x36322b, 0.94);
-    const stitchMat = stdMat(0xe5dec9, 0.85);
-    const beanieMat = stdMat(unitType.id === 'hans_moleman' ? 0x3b443c : 0x5c2b2b, 0.94);
-    const beardMat = stdMat(0x7d7669, 0.95);
-    ({ leftLeg, rightLeg } = makeLegs(pantsMat, bootMat, 0.44, 0.145, 0.11));
+    // HANS MOLEMAN (modeled directly from real-life SF street photos!):
+    // - Hunched dark charcoal fleece zip jacket with rolled light-grey cuffs
+    // - Bright golden-yellow draped blanket/shawl wrapped across shoulders & torso (crimson-rust for rival_moleman)
+    // - Dark navy knit beanie layered under a faded red & tan/khaki headscarf (babushka) tied under white/silver scruffy beard
+    // - Frayed khaki cargo shorts worn OVER dark navy sweatpants + sculpted grey Crocs with vent holes & heel strap
+    // - Left hand carrying light-blue reusable "W" Walgreens tote bag; right hand swinging up-close melee walking stick!
+    const isPlayerMole = unitType.id === 'hans_moleman';
+    const jacketMat = stdMat(0x252830, 0.88, 0.04, 0x000000, 0, tex.scruffyCoat);
+    const cuffMat = stdMat(0x949ba6, 0.86, 0.02);
+    const shawlMat = stdMat(isPlayerMole ? 0xf5c518 : 0xc2410c, 0.78, 0.04);
+    const shawlFoldMat = stdMat(isPlayerMole ? 0xdca80e : 0x9a3412, 0.82, 0.04);
+    const sweatMat = stdMat(0x1b243b, 0.88, 0.03);
+    const shortsMat = stdMat(0x948063, 0.9, 0.02);
+    const shortsPocketMat = stdMat(0x7a684e, 0.92, 0.02);
+    const crocMat = stdMat(0x838891, 0.62, 0.08);
+    const crocStrapMat = stdMat(0x585d66, 0.7, 0.08);
+    const crocHoleMat = stdMat(0x181b20, 0.9, 0.02);
+    const sockMat = stdMat(0x14171f, 0.9, 0.02);
+    const navyBeanieMat = stdMat(0x1c2844, 0.9, 0.02);
+    const scarfRedMat = stdMat(isPlayerMole ? 0xc04d44 : 0x881337, 0.85, 0.02);
+    const scarfTanMat = stdMat(0xa59276, 0.88, 0.02);
+    const weatheredSkin = stdMat(0xdfa87e, 0.78, 0.04);
+    const beardMat = stdMat(0xe5eaf1, 0.92, 0.02);
+    const beardShadowMat = stdMat(0xc4ccd6, 0.94, 0.02);
 
-    // Crude hand-sewn pants seat & vertical crisscross stitches up the back of his pants!
-    const pantsSeat = new THREE.Mesh(new THREE.SphereGeometry(0.32, 10, 8), pantsMat);
-    pantsSeat.position.set(0, 0.56, -0.08);
-    pantsSeat.scale.set(1.05, 0.88, 0.95);
-    body.add(pantsSeat);
-    for (let s = 0; s < 5; s++) {
-      const sy = 0.42 + s * 0.085;
-      const stA = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.018, 0.02), stitchMat);
-      stA.position.set(0, sy, -0.385);
-      stA.rotation.z = 0.48;
-      const stB = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.018, 0.02), stitchMat);
-      stB.position.set(0, sy, -0.385);
-      stB.rotation.z = -0.48;
-      body.add(stA, stB);
-    }
+    // Custom articulated legs: Khaki cargo shorts layered OVER dark navy sweatpants + Grey Crocs (exact y=0.000 contact!)
+    const legH = 0.5;
+    const thighLen = legH * 0.45;
+    const shinLen = legH * 0.41;
+    const legR = 0.106;
+    const buildMolemanLeg = (xPos) => {
+      const hip = new THREE.Group();
+      hip.position.set(xPos, legH, 0);
 
-    // Roundish older hunched torso in oversized dirty patched trench coat (slightly parted in back to show stitched pants)
-    const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.54, 0.92, 10), coatMat);
-    torso.position.set(0, 0.86, 0.08);
-    torso.rotation.x = 0.28; // hunched older Moleman posture
-    const roundBelly = new THREE.Mesh(new THREE.SphereGeometry(0.46, 10, 10), coatMat);
-    roundBelly.position.set(0, 0.84, 0.16);
-    roundBelly.scale.set(1.06, 0.95, 1.0);
+      // Baggy frayed khaki cargo shorts leg over upper thigh
+      const shortLeg = new THREE.Mesh(
+        new THREE.CylinderGeometry(legR * 1.34, legR * 1.28, thighLen * 0.96, 9),
+        shortsMat
+      );
+      shortLeg.position.y = -thighLen * 0.46;
+      const frayedHem = new THREE.Mesh(
+        new THREE.TorusGeometry(legR * 1.26, 0.022, 6, 10),
+        shortsPocketMat
+      );
+      frayedHem.rotation.x = Math.PI / 2;
+      frayedHem.position.y = -thighLen * 0.92;
+      const cargoPocket = new THREE.Mesh(
+        new THREE.BoxGeometry(0.05, thighLen * 0.56, legR * 1.3),
+        shortsPocketMat
+      );
+      cargoPocket.position.set(xPos < 0 ? -legR * 1.2 : legR * 1.2, -thighLen * 0.48, 0.01);
 
-    // Popped-up grimy trench coat collar + crooked cloth trench belt + stitched 3D coat patches
-    const coatCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.34, 0.24, 10, 1, true), coatMat);
-    coatCollar.position.set(0, 1.28, 0.22);
-    coatCollar.rotation.x = 0.24;
-    const coatBelt = new THREE.Mesh(new THREE.TorusGeometry(0.44, 0.055, 6, 14), stdMat(0x463d30, 0.9));
-    coatBelt.rotation.x = Math.PI / 2 + 0.28;
-    coatBelt.position.set(0, 0.86, 0.12);
-    const coatPatch = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.24, 0.05), patchMat);
-    coatPatch.position.set(-0.24, 0.78, 0.48);
-    coatPatch.rotation.set(0.28, -0.35, 0.12);
+      const kneeJoint = new THREE.Mesh(new THREE.SphereGeometry(legR * 0.92, 8, 8), sweatMat);
+      kneeJoint.position.y = -thighLen;
 
-    // Oversized trench coat sleeves
-    leftArm = new THREE.Group();
-    leftArm.position.set(-0.4, 1.08, 0.14);
-    const lArmMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.115, 0.125, 0.56, 7), coatMat);
-    lArmMesh.position.y = -0.24;
-    const lHand = new THREE.Mesh(new THREE.SphereGeometry(0.085, 7, 7), skinMat);
-    lHand.position.y = -0.52;
-    leftArm.add(lArmMesh, lHand);
+      const shinPivot = new THREE.Group();
+      shinPivot.position.y = -thighLen;
+      const shin = new THREE.Mesh(
+        new THREE.CylinderGeometry(legR * 0.92, legR * 0.8, shinLen, 9),
+        sweatMat
+      );
+      shin.position.y = -shinLen * 0.5;
 
-    // Older, roundish, serious bearded head wearing a worn knitted beanie cap!
-    headPivot = new THREE.Group();
-    headPivot.position.set(0, 1.34, 0.28);
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.33, 12, 12), stdMat(0xdfb882, 0.84));
-    // Worn knitted beanie cap with folded ribbed cuff
-    const beanieCrown = new THREE.Mesh(
-      new THREE.SphereGeometry(0.345, 12, 10, 0, Math.PI * 2, 0, Math.PI * 0.58),
-      beanieMat
+      const sockAnkle = new THREE.Mesh(
+        new THREE.CylinderGeometry(legR * 0.84, legR * 0.9, legH * 0.14, 8),
+        sockMat
+      );
+      sockAnkle.position.set(0, -shinLen - legH * 0.02, 0);
+
+      // Sculpted Grey Croc Clog (wide rounded toe-box, ventilation dots, heel strap & dark outsole at y=0.000!)
+      const crocBody = new THREE.Mesh(
+        new THREE.BoxGeometry(legR * 2.28, legH * 0.15, legR * 2.75),
+        crocMat
+      );
+      crocBody.position.set(0, -shinLen - legH * 0.065, legR * 0.38);
+      const crocToe = new THREE.Mesh(new THREE.SphereGeometry(legR * 1.12, 9, 8), crocMat);
+      crocToe.scale.set(1.02, 0.58, 1.18);
+      crocToe.position.set(0, -shinLen - legH * 0.072, legR * 1.48);
+      const crocStrap = new THREE.Mesh(
+        new THREE.TorusGeometry(legR * 1.02, 0.024, 5, 10, Math.PI),
+        crocStrapMat
+      );
+      crocStrap.rotation.x = Math.PI * 0.58;
+      crocStrap.rotation.z = Math.PI;
+      crocStrap.position.set(0, -shinLen - legH * 0.045, -legR * 0.55);
+      // Signature Croc ventilation holes across the upper vamp
+      for (const [hx, hz] of [[-0.045, 1.25], [0.045, 1.25], [0, 1.62], [-0.05, 1.56], [0.05, 1.56]]) {
+        const hole = new THREE.Mesh(new THREE.CylinderGeometry(0.017, 0.017, 0.02, 6), crocHoleMat);
+        hole.position.set(hx, -shinLen - legH * 0.012, legR * hz);
+        shinPivot.add(hole);
+      }
+      const crocSole = new THREE.Mesh(
+        new THREE.BoxGeometry(legR * 2.36, legH * 0.06, legR * 3.08),
+        crocStrapMat
+      );
+      crocSole.position.set(0, -shinLen - legH * 0.11, legR * 0.46);
+
+      shinPivot.add(shin, sockAnkle, crocBody, crocToe, crocStrap, crocSole);
+      hip.add(shortLeg, frayedHem, cargoPocket, kneeJoint, shinPivot);
+      hip.userData.shin = shinPivot;
+      return hip;
+    };
+    leftLeg = buildMolemanLeg(-0.15);
+    rightLeg = buildMolemanLeg(0.15);
+
+    // Khaki cargo shorts pelvis seat
+    const shortsSeat = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.34, 0.24, 10), shortsMat);
+    shortsSeat.position.set(0, 0.54, -0.03);
+    body.add(shortsSeat);
+
+    // Hunched dark charcoal zip fleece jacket torso
+    const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.43, 0.86, 10), jacketMat);
+    torso.position.set(0, 0.9, 0.07);
+    torso.rotation.x = 0.28; // signature hunched street posture from photo 2
+    const zipperLine = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.78, 0.04), crocStrapMat);
+    zipperLine.position.set(0, 0.9, 0.44);
+    zipperLine.rotation.x = 0.28;
+
+    // Iconic Bright Yellow Draped Blanket / Shawl wrapped over shoulders & diagonally across chest (Photo 1!)
+    const shawlMantle = new THREE.Mesh(
+      new THREE.TorusGeometry(0.36, 0.125, 8, 14),
+      shawlMat
     );
-    beanieCrown.position.set(0, 0.04, -0.02);
-    beanieCrown.rotation.x = -0.18;
-    const beanieCuff = new THREE.Mesh(new THREE.TorusGeometry(0.325, 0.068, 7, 14), beanieMat);
-    beanieCuff.rotation.x = Math.PI / 2 - 0.18;
-    beanieCuff.position.set(0, 0.08, -0.01);
-    // Thick older grey-brown beard + serious furrowed brows
-    const beard = new THREE.Mesh(new THREE.DodecahedronGeometry(0.23, 1), beardMat);
-    beard.position.set(0, -0.19, 0.18);
-    beard.scale.set(1.22, 0.92, 0.85);
-    const browL = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.045, 0.06), beardMat);
-    browL.position.set(-0.11, 0.11, 0.3);
-    browL.rotation.z = -0.16;
-    const browR = browL.clone();
-    browR.position.x = 0.11;
-    browR.rotation.z = 0.16;
-    headPivot.add(head, beanieCrown, beanieCuff, beard, browL, browR);
+    shawlMantle.rotation.set(Math.PI / 2 + 0.24, 0.12, -0.18);
+    shawlMantle.position.set(-0.04, 1.18, 0.16);
 
-    // Thick round bottle-bottom glasses
-    const rimMat = stdMat(0x18191c, 0.3, 0.4);
-    const lensMat = stdMat(0xdcf4ff, 0.1, 0.35, 0x80d8ff, 0.24);
-    [-0.12, 0.12].forEach((gx) => {
-      const rim = new THREE.Mesh(new THREE.TorusGeometry(0.115, 0.03, 7, 14), rimMat);
-      rim.position.set(gx, 0.02, 0.29);
-      const lens = new THREE.Mesh(new THREE.CircleGeometry(0.098, 12), lensMat);
-      lens.position.set(gx, 0.02, 0.3);
-      headPivot.add(rim, lens);
+    const shawlShoulderL = new THREE.Mesh(new THREE.SphereGeometry(0.26, 9, 8), shawlMat);
+    shawlShoulderL.scale.set(1.15, 0.95, 1.18);
+    shawlShoulderL.position.set(-0.28, 1.12, 0.14);
+
+    const shawlFrontDrape = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.68, 0.16), shawlMat);
+    shawlFrontDrape.position.set(-0.1, 0.88, 0.39);
+    shawlFrontDrape.rotation.set(0.24, 0.18, -0.24);
+
+    const shawlSideFold = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.62, 7), shawlFoldMat);
+    shawlSideFold.rotation.z = Math.PI + 0.18;
+    shawlSideFold.position.set(-0.34, 0.78, 0.24);
+
+    capeMesh = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.72, 0.1), shawlFoldMat);
+    capeMesh.position.set(-0.02, 0.92, -0.26);
+    capeMesh.rotation.x = 0.26;
+
+    // Left Arm: Charcoal sleeve + rolled light-grey cuff + Blue Reusable "W" Walgreens Tote Bag! (Photo 2)
+    leftArm = new THREE.Group();
+    leftArm.position.set(-0.41, 1.09, 0.14);
+    const lArmMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.105, 0.48, 8), jacketMat);
+    lArmMesh.position.y = -0.21;
+    const lCuff = new THREE.Mesh(new THREE.CylinderGeometry(0.116, 0.116, 0.1, 8), cuffMat);
+    lCuff.position.y = -0.43;
+    const lHand = new THREE.Mesh(new THREE.SphereGeometry(0.082, 7, 7), weatheredSkin);
+    lHand.position.y = -0.51;
+
+    // Worn Sky-Blue Reusable Walgreens Tote Bag with red square + white 'W' motif!
+    const toteGroup = new THREE.Group();
+    toteGroup.position.set(-0.04, -0.78, 0.05);
+    const toteMat = stdMat(0x3290c2, 0.82, 0.04);
+    const toteStrapMat = stdMat(0x1f5f8b, 0.85, 0.04);
+    const toteRedMat = stdMat(0xc81e1e, 0.72, 0.05);
+    const toteWhiteMat = stdMat(0xf8fafc, 0.7, 0.05);
+    const toteBag = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.36, 0.34), toteMat);
+    const toteStuffing = new THREE.Mesh(new THREE.DodecahedronGeometry(0.13, 0), stdMat(0x525866, 0.9));
+    toteStuffing.scale.set(0.85, 0.65, 1.15);
+    toteStuffing.position.y = 0.19;
+    // Handles connecting up to left hand
+    [-0.07, 0.07].forEach((sz) => {
+      const strap = new THREE.Mesh(new THREE.TorusGeometry(0.11, 0.018, 5, 10, Math.PI), toteStrapMat);
+      strap.rotation.y = Math.PI / 2;
+      strap.position.set(0, 0.18, sz);
+      toteGroup.add(strap);
     });
+    // Red square patch + white 'W' strokes on outer face of the blue tote bag!
+    const redPatch = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.19, 0.19), toteRedMat);
+    redPatch.position.set(-0.122, -0.01, 0);
+    [-0.048, 0, 0.048].forEach((wz, wi) => {
+      const wBar = new THREE.Mesh(new THREE.BoxGeometry(0.026, wi === 1 ? 0.08 : 0.12, 0.024), toteWhiteMat);
+      wBar.position.set(-0.125, wi === 1 ? -0.025 : -0.01, wz);
+      wBar.rotation.x = wi === 0 ? 0.2 : wi === 2 ? -0.2 : 0;
+      toteGroup.add(wBar);
+    });
+    const wBottom = new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.024, 0.1), toteWhiteMat);
+    wBottom.position.set(-0.125, -0.058, 0);
+    toteGroup.add(toteBag, toteStuffing, redPatch, wBottom);
+    leftArm.add(lArmMesh, lCuff, lHand, toteGroup);
 
-    const scarf = new THREE.Mesh(new THREE.TorusGeometry(0.3, 0.07, 7, 12), teamMat);
-    scarf.rotation.x = Math.PI / 2 + 0.2;
-    scarf.position.set(0, 1.16, 0.2);
+    // Head: Weathered face (no glasses!), white/silver scruffy beard, dark navy beanie + red/tan tied headscarf (babushka)!
+    headPivot = new THREE.Group();
+    headPivot.position.set(0, 1.36, 0.27);
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.295, 12, 12), weatheredSkin);
+    addCharacterFace(headPivot, 0.295, { skinMat: weatheredSkin, browHex: 0xd1d5db, stern: true });
 
-    weaponPivot.position.set(0.44, 1.0, 0.18);
-    const rArm = new THREE.Mesh(new THREE.CylinderGeometry(0.115, 0.125, 0.5, 7), coatMat);
-    rArm.position.set(-0.04, -0.15, -0.02);
-    const caneShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.038, 1.28, 8), woodMat);
-    caneShaft.position.y = -0.32;
-    const brassTip = new THREE.Mesh(new THREE.CylinderGeometry(0.046, 0.042, 0.16, 8), stdMat(0xd4a437, 0.38, 0.72));
-    brassTip.position.y = -0.94;
-    const caneHook = new THREE.Mesh(new THREE.TorusGeometry(0.12, 0.044, 7, 12, Math.PI), woodMat);
-    caneHook.position.set(0, 0.32, 0.08);
+    // Short scruffy white-grey beard & mustache (Photos 1 & 2)
+    const beardJaw = new THREE.Mesh(new THREE.DodecahedronGeometry(0.215, 1), beardMat);
+    beardJaw.position.set(0, -0.15, 0.14);
+    beardJaw.scale.set(1.18, 0.84, 0.88);
+    const mustache = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.06, 0.09), beardShadowMat);
+    mustache.position.set(0, -0.065, 0.285);
+
+    // Dark navy knit beanie underneath
+    const beanieFront = new THREE.Mesh(
+      new THREE.SphereGeometry(0.312, 12, 10, 0, Math.PI * 2, 0, Math.PI * 0.56),
+      navyBeanieMat
+    );
+    beanieFront.position.set(0, 0.03, 0.01);
+    beanieFront.rotation.x = -0.14;
+    const beanieRim = new THREE.Mesh(new THREE.TorusGeometry(0.292, 0.048, 7, 14), navyBeanieMat);
+    beanieRim.rotation.x = Math.PI / 2 - 0.16;
+    beanieRim.position.set(0, 0.075, 0.02);
+
+    // Faded Crimson-Red & Tan/Khaki Headscarf (Babushka) wrapped over the navy beanie & knotted under his chin!
+    const scarfHoodTan = new THREE.Mesh(
+      new THREE.SphereGeometry(0.326, 12, 10, 0, Math.PI * 2, 0, Math.PI * 0.64),
+      scarfTanMat
+    );
+    scarfHoodTan.position.set(0, 0.015, -0.035);
+    scarfHoodTan.rotation.x = 0.22;
+
+    const scarfBandRed = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.318, 0.322, 0.16, 12, 1, true),
+      scarfRedMat
+    );
+    scarfBandRed.position.set(0, 0.04, -0.01);
+    scarfBandRed.rotation.z = 0.05;
+    scarfBandRed.rotation.x = 0.14;
+
+    // Left & right headscarf cheek wraps meeting at the chin knot
+    [-1, 1].forEach((side) => {
+      const cheekWrap = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.34, 0.22), side < 0 ? scarfRedMat : scarfTanMat);
+      cheekWrap.position.set(side * 0.255, -0.06, 0.04);
+      cheekWrap.rotation.z = side * 0.32;
+      cheekWrap.rotation.y = -side * 0.18;
+      headPivot.add(cheekWrap);
+    });
+    const chinKnot = new THREE.Mesh(new THREE.SphereGeometry(0.085, 7, 7), scarfTanMat);
+    chinKnot.position.set(0.02, -0.27, 0.12);
+    // Two loose headscarf tails hanging down over his collar
+    const tailA = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.28, 6), scarfTanMat);
+    tailA.rotation.x = Math.PI - 0.2;
+    tailA.rotation.z = -0.18;
+    tailA.position.set(-0.04, -0.4, 0.13);
+    const tailB = new THREE.Mesh(new THREE.ConeGeometry(0.065, 0.25, 6), scarfRedMat);
+    tailB.rotation.x = Math.PI - 0.18;
+    tailB.rotation.z = 0.22;
+    tailB.position.set(0.07, -0.39, 0.14);
+
+    headPivot.add(
+      head,
+      beardJaw,
+      mustache,
+      beanieFront,
+      beanieRim,
+      scarfHoodTan,
+      scarfBandRed,
+      chinKnot,
+      tailA,
+      tailB
+    );
+
+    // Right Arm (weaponPivot): Charcoal jacket sleeve + light-grey cuff + up-close melee wooden walking stick/cane!
+    weaponPivot.position.set(0.43, 1.05, 0.18);
+    const rArm = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.105, 0.46, 8), jacketMat);
+    rArm.position.set(-0.03, -0.18, -0.02);
+    const rCuff = new THREE.Mesh(new THREE.CylinderGeometry(0.116, 0.116, 0.1, 8), cuffMat);
+    rCuff.position.set(-0.03, -0.39, -0.02);
+    const rHand = new THREE.Mesh(new THREE.SphereGeometry(0.082, 7, 7), weatheredSkin);
+    rHand.position.set(-0.02, -0.46, 0.01);
+    const caneShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.04, 1.26, 8), woodMat);
+    caneShaft.position.y = -0.3;
+    const brassTip = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.045, 0.16, 8), stdMat(0xd4a437, 0.36, 0.74));
+    brassTip.position.y = -0.92;
+    const caneHook = new THREE.Mesh(new THREE.TorusGeometry(0.115, 0.046, 7, 12, Math.PI), woodMat);
+    caneHook.position.set(0, 0.33, 0.08);
     caneHook.rotation.y = Math.PI / 2;
-    weaponPivot.add(rArm, caneShaft, brassTip, caneHook);
+    weaponPivot.add(rArm, rCuff, rHand, caneShaft, brassTip, caneHook);
     torsoPivot = torso;
 
-    body.add(leftLeg, rightLeg, torso, roundBelly, coatCollar, coatBelt, coatPatch, leftArm, headPivot, scarf, weaponPivot);
+    body.add(
+      leftLeg,
+      rightLeg,
+      torso,
+      zipperLine,
+      shawlMantle,
+      shawlShoulderL,
+      shawlFrontDrape,
+      shawlSideFold,
+      capeMesh,
+      leftArm,
+      headPivot,
+      weaponPivot
+    );
   } else if (unitType.id === 'warthog') {
     // THE WARTHOG: really old, roundish, dead-serious scruffy brawler — GIANT bushy white beard, smoking a lit cigarette, grimy stained vest & filthy trash bag!
     const grimeShirtMat = stdMat(0x6e6a5c, 0.94, 0.04, 0x000000, 0, tex.scruffyCoat);
@@ -1170,8 +1348,164 @@ export function createUnitMesh(unitType, factionOverride = null, localFaction = 
 
       body.add(leftLeg, rightLeg, bin, lidPivot, eyes, sludge, leftArm, weaponPivot);
     }
+  } else if (unitType.isWorker) {
+    // CAN COLLECTOR — Iconic Skid Row Traffic-Cone Weirdo (consistent across all Can Collectors!)
+    const wSkin = stdMat(0xe8b992, 0.78, 0.04);
+    const coatMat = stdMat(0x4c583e, 0.9, 0.03, 0x000000, 0, tex.scruffyCoat);
+    const pantsMat = stdMat(0x2b313d, 0.92, 0.02);
+    const bootA = stdMat(0x3b2a1e, 0.72, 0.14);
+    const bootB = stdMat(0xd97706, 0.72, 0.14);
+    const ragMat = stdMat(0x8c7b65, 0.92, 0.02);
+    const ductTapeMat = stdMat(0xb8c2cc, 0.45, 0.35);
+    const hairMat = stdMat(0x94a3b8, 0.94, 0.02);
+
+    ({ leftLeg, rightLeg } = makeLegs(pantsMat, bootA, 0.58, 0.145, 0.105));
+    // Mismatched right boot + duct-taped shin patch
+    const mismatchPatch = new THREE.Mesh(new THREE.CylinderGeometry(0.114, 0.114, 0.13, 8), ductTapeMat);
+    mismatchPatch.position.y = -0.14;
+    if (rightLeg.userData.shin) rightLeg.userData.shin.add(mismatchPatch);
+    const mismatchBoot = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.1, 0.3), bootB);
+    mismatchBoot.position.set(0, -0.27, 0.05);
+    if (rightLeg.userData.shin) rightLeg.userData.shin.add(mismatchBoot);
+
+    // Slightly hunched tattered olive thrift-store army coat
+    const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.41, 0.84, 9), coatMat);
+    torso.position.set(0, 0.98, 0.04);
+    torso.rotation.x = 0.12;
+
+    // Team-colored bandana & belt so your Can Collectors stay instantly team-readable!
+    const teamBandana = new THREE.Mesh(new THREE.TorusGeometry(0.3, 0.065, 6, 12), teamMat);
+    teamBandana.rotation.x = Math.PI / 2 + 0.14;
+    teamBandana.position.set(0, 1.36, 0.08);
+    const teamBelt = new THREE.Mesh(new THREE.TorusGeometry(0.38, 0.052, 6, 12), teamMat);
+    teamBelt.rotation.x = Math.PI / 2;
+    teamBelt.position.set(0, 0.82, 0.04);
+    const patch = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.2, 0.06), ragMat);
+    patch.position.set(-0.2, 0.88, 0.38);
+    patch.rotation.z = 0.18;
+    body.add(teamBandana, teamBelt, patch);
+
+    // Left Arm (scruffy rolled sleeve)
+    leftArm = new THREE.Group();
+    leftArm.position.set(-0.4, 1.26, 0.08);
+    const lArmMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.09, 0.52, 7), coatMat);
+    lArmMesh.position.y = -0.22;
+    const lHand = new THREE.Mesh(new THREE.SphereGeometry(0.08, 7, 7), wSkin);
+    lHand.position.y = -0.5;
+    leftArm.add(lArmMesh, lHand);
+
+    // Head: Wild eccentric face, goofy uneven eyes, frizzy grey hair, scruffy beard & Traffic-Cone Hat!
+    headPivot = new THREE.Group();
+    headPivot.position.set(0, 1.56, 0.12);
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.27, 12, 12), wSkin);
+    addCharacterFace(headPivot, 0.27, { skinMat: wSkin, browHex: 0x94a3b8, stern: false, noEyes: true });
+
+    const whiteMat = new THREE.MeshBasicMaterial({ color: 0xf8fafc });
+    const pupilMat = new THREE.MeshBasicMaterial({ color: 0x0f172a });
+    [
+      [-0.095, 0.04, 0.068, 0.032],
+      [0.095, 0.055, 0.052, 0.028],
+    ].forEach(([ex, ey, er, pr]) => {
+      const sclera = new THREE.Mesh(new THREE.SphereGeometry(er, 8, 8), whiteMat);
+      sclera.position.set(ex, ey, 0.235);
+      const pupil = new THREE.Mesh(new THREE.SphereGeometry(pr, 7, 7), pupilMat);
+      pupil.position.set(ex + (ex < 0 ? 0.01 : -0.01), ey + 0.005, 0.285);
+      headPivot.add(sclera, pupil);
+    });
+
+    [-0.25, 0.25].forEach((hx) => {
+      const tuft = new THREE.Mesh(new THREE.DodecahedronGeometry(0.13, 0), hairMat);
+      tuft.position.set(hx, 0.02, -0.04);
+      headPivot.add(tuft);
+    });
+    const scruffBeard = new THREE.Mesh(new THREE.DodecahedronGeometry(0.18, 0), hairMat);
+    scruffBeard.position.set(0, -0.16, 0.14);
+    scruffBeard.scale.set(1.15, 0.9, 0.78);
+
+    // Signature Tilted Reflective Orange Traffic-Cone Hat!
+    const coneGrp = new THREE.Group();
+    coneGrp.position.set(0.03, 0.22, -0.02);
+    coneGrp.rotation.set(-0.12, 0, -0.18);
+    const coneBase = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.05, 0.46), stdMat(0x1f2937, 0.85));
+    const coneTop = new THREE.Mesh(new THREE.ConeGeometry(0.21, 0.56, 10), stdMat(0xf97316, 0.45, 0.08));
+    coneTop.position.y = 0.29;
+    const coneStripe = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.105, 0.145, 0.11, 10),
+      stdMat(0xf8fafc, 0.3, 0.1, 0xffffff, 0.25)
+    );
+    coneStripe.position.y = 0.32;
+    coneGrp.add(coneBase, coneTop, coneStripe);
+    headPivot.add(head, scruffBeard, coneGrp);
+
+    // Overstuffed Black Hefty Trash-Bag Backpack with red tie knot!
+    const sack = new THREE.Mesh(new THREE.DodecahedronGeometry(0.4, 1), stdMat(0x1c1f24, 0.38, 0.18));
+    sack.scale.set(0.95, 1.15, 0.88);
+    sack.position.set(0, 1.06, -0.44);
+    const sackKnot = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.22, 6), stdMat(0xdc2626, 0.6));
+    sackKnot.position.set(0, 1.5, -0.42);
+    body.add(sack, sackKnot);
+
+    // Overflowing shiny soda cans bursting out of the backpack when hauling Cans back to 7-Eleven!
+    const carryCans = new THREE.Group();
+    carryCans.position.set(0, 1.48, -0.42);
+    [
+      [-0.18, 0.06, 0.02, 0xef4444, 0.28],
+      [0.18, 0.1, -0.05, 0x2563eb, -0.34],
+      [0, 0.18, 0.08, 0x22c55e, 0.12],
+      [-0.06, 0.12, -0.16, 0xfacc15, -0.22],
+      [0.08, 0.22, -0.08, 0xf97316, 0.18],
+    ].forEach(([cx, cy, cz, col, rz]) => {
+      const c = new THREE.Mesh(new THREE.CylinderGeometry(0.115, 0.115, 0.3, 8), stdMat(col, 0.14, 0.92, col, 0.35));
+      c.position.set(cx, cy, cz);
+      c.rotation.z = rz;
+      carryCans.add(c);
+    });
+    carryCans.visible = false;
+    body.add(carryCans);
+
+    // Crisp bundled stack of DAILY NEWS newspapers held in front of chest when grabbing/hauling Papers!
+    const carryPapers = new THREE.Group();
+    carryPapers.position.set(0, 1.04, 0.46);
+    const paperTopMat = stdMat(0xffffff, 0.82, 0.04, 0x000000, 0, tex.newspaper);
+    const paperSideMat = stdMat(0xe2dac6, 0.9);
+    const pMats = [paperSideMat, paperSideMat, paperTopMat, paperSideMat, paperSideMat, paperSideMat];
+    const p1 = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.22, 0.42), pMats);
+    const p2 = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.2, 0.38), pMats);
+    p2.position.y = 0.21;
+    p2.rotation.y = 0.12;
+    carryPapers.add(p1, p2);
+    carryPapers.visible = false;
+    body.add(carryPapers);
+
+    // Right Arm + Duct-Taped Aluminum Can-Grabber Claw!
+    weaponPivot.position.set(0.43, 1.22, 0.14);
+    const rArm = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.09, 0.5, 7), coatMat);
+    rArm.position.set(-0.03, -0.2, 0);
+    const rHand = new THREE.Mesh(new THREE.SphereGeometry(0.08, 7, 7), wSkin);
+    rHand.position.set(-0.02, -0.46, 0.02);
+    const tool = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 1.12, 7), woodMat);
+    tool.position.y = -0.14;
+    const tapeWrap = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.052, 0.14, 7), ductTapeMat);
+    tapeWrap.position.y = 0.24;
+    const claw = new THREE.Mesh(new THREE.TorusGeometry(0.12, 0.032, 6, 8, Math.PI), metalMat);
+    claw.position.y = 0.42;
+    const heldCan = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.09, 0.09, 0.25, 8),
+      stdMat(0xef4444, 0.15, 0.92, 0xef4444, 0.25)
+    );
+    heldCan.position.set(0, 0.54, 0.04);
+    heldCan.rotation.z = 0.4;
+    heldCan.visible = false;
+    weaponPivot.add(rArm, rHand, tool, tapeWrap, claw, heldCan);
+    body.add(weaponPivot);
+
+    torsoPivot = torso;
+    root.userData.heldCan = heldCan;
+    root.userData.carryCans = carryCans;
+    root.userData.carryPapers = carryPapers;
+    body.add(leftLeg, rightLeg, torso, leftArm, headPivot);
   } else {
-    // Workers (Can Collector / Rival Runner) & Back-Alley Punk
+    // Back-Alley Punk / generic street brawler
     ({ leftLeg, rightLeg } = makeLegs(darkMat, bootMat, 0.62, 0.14, 0.1));
     const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.35, 0.78, 8), teamMat);
     torso.position.y = 1.04;
@@ -1184,7 +1518,7 @@ export function createUnitMesh(unitType, factionOverride = null, localFaction = 
     headPivot = new THREE.Group();
     headPivot.position.y = 1.64;
     const head = new THREE.Mesh(new THREE.SphereGeometry(0.26, 12, 12), skinMat);
-    addCharacterFace(headPivot, 0.26, { skinMat, stern: !unitType.isWorker });
+    addCharacterFace(headPivot, 0.26, { skinMat, stern: true });
     const hoodie = new THREE.Mesh(
       new THREE.SphereGeometry(0.3, 12, 9, 0, Math.PI * 2, 0, Math.PI * 0.64),
       teamMat
@@ -1192,78 +1526,17 @@ export function createUnitMesh(unitType, factionOverride = null, localFaction = 
     hoodie.position.set(0, 0.04, -0.04);
     headPivot.add(head, hoodie);
 
-    let heldCan = null;
-    let carryCans = null;
-    let carryPapers = null;
-
-    if (unitType.isWorker) {
-      const sack = new THREE.Mesh(new THREE.DodecahedronGeometry(0.36, 1), stdMat(0x9b8258, 0.88));
-      sack.position.set(0, 1.1, -0.4);
-      body.add(sack);
-
-      // Overflowing shiny soda cans bursting out of the backpack when hauling Cans back to 7-Eleven!
-      carryCans = new THREE.Group();
-      carryCans.position.set(0, 1.46, -0.38);
-      [
-        [-0.18, 0.06, 0.02, 0xef4444, 0.28],
-        [0.18, 0.1, -0.05, 0x2563eb, -0.34],
-        [0, 0.18, 0.08, 0x22c55e, 0.12],
-        [-0.06, 0.12, -0.16, 0xfacc15, -0.22],
-        [0.08, 0.22, -0.08, 0xf97316, 0.18],
-      ].forEach(([cx, cy, cz, col, rz]) => {
-        const c = new THREE.Mesh(new THREE.CylinderGeometry(0.115, 0.115, 0.3, 8), stdMat(col, 0.14, 0.92, col, 0.35));
-        c.position.set(cx, cy, cz);
-        c.rotation.z = rz;
-        carryCans.add(c);
-      });
-      carryCans.visible = false;
-      body.add(carryCans);
-
-      // Crisp bundled stack of DAILY NEWS newspapers held in front of chest when grabbing/hauling Papers!
-      carryPapers = new THREE.Group();
-      carryPapers.position.set(0, 1.06, 0.44);
-      const paperTopMat = stdMat(0xffffff, 0.82, 0.04, 0x000000, 0, tex.newspaper);
-      const paperSideMat = stdMat(0xe2dac6, 0.9);
-      const pMats = [paperSideMat, paperSideMat, paperTopMat, paperSideMat, paperSideMat, paperSideMat];
-      const p1 = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.22, 0.42), pMats);
-      const p2 = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.2, 0.38), pMats);
-      p2.position.y = 0.21;
-      p2.rotation.y = 0.12;
-      carryPapers.add(p1, p2);
-      carryPapers.visible = false;
-      body.add(carryPapers);
-
-      weaponPivot.position.set(0.42, 1.24, 0.14);
-      const rArm = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.075, 0.5, 7), teamMat);
-      rArm.position.set(-0.03, -0.2, 0);
-      const tool = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 1.05, 7), metalMat);
-      tool.position.y = -0.18;
-      const claw = new THREE.Mesh(new THREE.TorusGeometry(0.11, 0.03, 6, 8, Math.PI), metalMat);
-      claw.position.y = 0.36;
-      // Shiny aluminum can visibly clamped inside the grabber claw while scooping from the dumpster!
-      heldCan = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.25, 8), stdMat(0xef4444, 0.15, 0.92, 0xef4444, 0.25));
-      heldCan.position.set(0, 0.48, 0.04);
-      heldCan.rotation.z = 0.4;
-      heldCan.visible = false;
-      weaponPivot.add(rArm, tool, claw, heldCan);
-      body.add(weaponPivot);
-    } else {
-      weaponPivot.position.set(0.44, 1.24, 0.16);
-      const rArm = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.075, 0.5, 7), teamMat);
-      rArm.position.set(-0.03, -0.2, 0);
-      const bottle = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.09, 0.12, 0.44, 8),
-        stdMat(0x46e078, 0.18, 0.3, 0x22c55e, 0.55)
-      );
-      bottle.position.y = -0.18;
-      weaponPivot.add(rArm, bottle);
-      body.add(weaponPivot);
-    }
+    weaponPivot.position.set(0.44, 1.24, 0.16);
+    const rArm = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.075, 0.5, 7), teamMat);
+    rArm.position.set(-0.03, -0.2, 0);
+    const bottle = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.09, 0.12, 0.44, 8),
+      stdMat(0x46e078, 0.18, 0.3, 0x22c55e, 0.55)
+    );
+    bottle.position.y = -0.18;
+    weaponPivot.add(rArm, bottle);
+    body.add(weaponPivot);
     torsoPivot = torso;
-    root.userData.heldCan = heldCan;
-    root.userData.carryCans = carryCans;
-    root.userData.carryPapers = carryPapers;
-
     body.add(leftLeg, rightLeg, torso, leftArm, headPivot);
   }
 
@@ -1675,6 +1948,8 @@ export function createBuildingMesh(bType, factionOverride = null, localFaction =
     body.add(curb, fencePanel, topRail, midRail, postL, postR, barbArmL, barbArmR);
     root.userData.fenceStatic = [fencePanel, topRail, midRail];
     root.userData.fencePosts = [postL, postR];
+    root.userData.fenceBarbArms = [barbArmL, barbArmR];
+    root.userData.fenceCurb = curb;
   } else if (bType.id === 'rival_bar') {
     const walls = new THREE.Mesh(new THREE.BoxGeometry(s * 1.38, 2.55, s * 1.22), brickMat);
     walls.position.y = 1.28;
@@ -1872,20 +2147,28 @@ export function createBuildingMesh(bType, factionOverride = null, localFaction =
   return root;
 }
 
-// Convert any built Chain-Link Fence mesh in-place into an animated Double-Swinging Alley Gate!
-export function convertFenceMeshToGate(root, size = 2.3) {
+// Convert any built Chain-Link Fence mesh in-place into a Wide Double-Swinging Driveway Gate!
+export function convertFenceMeshToGate(root, size = 2.3, span = 2) {
   const body = root?.userData?.body;
   if (!body || root.userData.isGateMesh) return;
   root.userData.isGateMesh = true;
 
-  // Hide static solid fence center panel & rails
-  for (const m of root.userData.fenceStatic || []) {
-    m.visible = false;
+  // Hide static solid fence center panel, rails & old narrow single-bay posts
+  for (const m of root.userData.fenceStatic || []) m.visible = false;
+  for (const m of root.userData.fencePosts || []) m.visible = false;
+  for (const m of root.userData.fenceBarbArms || []) m.visible = false;
+
+  const halfW = span >= 1.8 ? 2.02 : size * 0.56 * span;
+  if (root.userData.fenceCurb) {
+    // Low drive-over concrete threshold apron across the full widened gate opening
+    root.userData.fenceCurb.scale.set((halfW * 2 + 0.28) / (size * 1.15), 0.42, 1.25);
+    root.userData.fenceCurb.position.y = 0.07;
   }
 
   const tex = getTextures();
-  const frameMat = stdMat(0xdbeafe, 0.3, 0.82);
-  const hazardMat = stdMat(0xfacc15, 0.35, 0.25);
+  const steelMat = stdMat(0xd4e0ec, 0.26, 0.86);
+  const frameMat = stdMat(0xe2e8f0, 0.3, 0.82);
+  const hazardMat = stdMat(0xfacc15, 0.34, 0.24);
   const darkMat = stdMat(0x1e293b, 0.5, 0.65);
   const meshMat = new THREE.MeshStandardMaterial({
     map: tex.chainLink,
@@ -1896,46 +2179,68 @@ export function convertFenceMeshToGate(root, size = 2.3) {
     roughness: 0.25,
   });
 
-  // High-vis yellow gate post collars + overhead steel arch bar so gates read instantly at a glance!
-  [-size * 0.56, size * 0.56].forEach((px) => {
-    const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.42, 8), hazardMat);
-    collar.position.set(px, 2.75, 0);
-    const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.15, 0.2, 8), darkMat);
-    cap.position.set(px, 3.06, 0);
-    body.add(collar, cap);
+  // Heavy-duty wide Gate Pillars + High-Vis Yellow/Black Hazard Collars + Tall Overhead Arch Truss!
+  [-halfW, halfW].forEach((px) => {
+    const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.16, 3.44, 10), steelMat);
+    pillar.position.set(px, 1.72, 0);
+    const collarLow = new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.19, 0.34, 10), hazardMat);
+    collarLow.position.set(px, 0.35, 0);
+    const collarHigh = new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.19, 0.46, 10), hazardMat);
+    collarHigh.position.set(px, 3.05, 0);
+    const cap = new THREE.Mesh(new THREE.SphereGeometry(0.19, 8, 8), darkMat);
+    cap.position.set(px, 3.46, 0);
+    body.add(pillar, collarLow, collarHigh, cap);
   });
-  const archBar = new THREE.Mesh(new THREE.BoxGeometry(size * 1.18, 0.16, 0.16), hazardMat);
-  archBar.position.set(0, 3.08, 0);
+
+  const archSpan = halfW * 2 + 0.36;
+  const archBar = new THREE.Mesh(new THREE.BoxGeometry(archSpan, 0.22, 0.22), hazardMat);
+  archBar.position.set(0, 3.38, 0);
   body.add(archBar);
+  for (let s = -3; s <= 3; s += 2) {
+    const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.23, 0.24), darkMat);
+    stripe.position.set(s * (halfW * 0.24), 3.38, 0);
+    body.add(stripe);
+  }
 
-  // ONE Clean, Full-Width Single Swinging Chain-Link Gate Door pivoted from the left post!
-  const doorW = size * 1.1;
-  const gateDoor = new THREE.Group();
-  gateDoor.position.set(-size * 0.56, 0, 0);
-  const panel = new THREE.Mesh(new THREE.PlaneGeometry(doorW, 2.38), meshMat);
-  panel.position.set(doorW * 0.5, 1.54, 0);
-  const topBar = new THREE.Mesh(new THREE.BoxGeometry(doorW, 0.1, 0.1), frameMat);
-  topBar.position.set(doorW * 0.5, 2.72, 0);
-  const botBar = new THREE.Mesh(new THREE.BoxGeometry(doorW, 0.1, 0.1), frameMat);
-  botBar.position.set(doorW * 0.5, 0.42, 0);
-  const endBar = new THREE.Mesh(new THREE.BoxGeometry(0.1, 2.38, 0.1), frameMat);
-  endBar.position.set(doorW, 1.56, 0);
-  const diagBrace = new THREE.Mesh(new THREE.BoxGeometry(doorW * 1.18, 0.06, 0.06), frameMat);
-  diagBrace.position.set(doorW * 0.5, 1.56, 0);
-  diagBrace.rotation.z = 0.72;
-  const latch = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.28, 0.16), hazardMat);
-  latch.position.set(doorW - 0.06, 1.48, 0);
-  gateDoor.add(panel, topBar, botBar, endBar, diagBrace, latch);
-  gateDoor.traverse((c) => {
-    if (c.isMesh) {
-      c.castShadow = true;
-      c.receiveShadow = true;
-    }
-  });
+  // Twin Wide Double-Swinging Chain-Link Gate Doors (left & right leaves meeting at center latch!)
+  const leafW = halfW - 0.03;
+  const buildLeaf = (isLeft) => {
+    const dir = isLeft ? 1 : -1;
+    const pivot = new THREE.Group();
+    pivot.position.set(isLeft ? -halfW : halfW, 0, 0);
 
-  body.add(gateDoor);
-  root.userData.gateLeafL = gateDoor;
-  root.userData.gateLeafR = null;
+    const panel = new THREE.Mesh(new THREE.PlaneGeometry(leafW, 2.58), meshMat);
+    panel.position.set(dir * leafW * 0.5, 1.62, 0);
+    const topBar = new THREE.Mesh(new THREE.BoxGeometry(leafW, 0.11, 0.11), frameMat);
+    topBar.position.set(dir * leafW * 0.5, 2.9, 0);
+    const botBar = new THREE.Mesh(new THREE.BoxGeometry(leafW, 0.11, 0.11), frameMat);
+    botBar.position.set(dir * leafW * 0.5, 0.36, 0);
+    const midBar = new THREE.Mesh(new THREE.BoxGeometry(leafW, 0.08, 0.08), frameMat);
+    midBar.position.set(dir * leafW * 0.5, 1.62, 0);
+    const endBar = new THREE.Mesh(new THREE.BoxGeometry(0.11, 2.58, 0.11), frameMat);
+    endBar.position.set(dir * leafW, 1.62, 0);
+    const diagLen = Math.hypot(leafW, 2.5);
+    const diagBrace = new THREE.Mesh(new THREE.BoxGeometry(diagLen, 0.065, 0.065), frameMat);
+    diagBrace.position.set(dir * leafW * 0.5, 1.62, 0);
+    diagBrace.rotation.z = dir * Math.atan2(2.45, leafW);
+    const latch = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.36, 0.18), hazardMat);
+    latch.position.set(dir * (leafW - 0.07), 1.62, 0);
+
+    pivot.add(panel, topBar, botBar, midBar, endBar, diagBrace, latch);
+    pivot.traverse((c) => {
+      if (c.isMesh) {
+        c.castShadow = true;
+        c.receiveShadow = true;
+      }
+    });
+    return pivot;
+  };
+
+  const gateLeafL = buildLeaf(true);
+  const gateLeafR = buildLeaf(false);
+  body.add(gateLeafL, gateLeafR);
+  root.userData.gateLeafL = gateLeafL;
+  root.userData.gateLeafR = gateLeafR;
 }
 
 export function createGoldMineMesh() {

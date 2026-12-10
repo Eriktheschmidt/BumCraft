@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { MAP_SIZE } from '../data/roster.js';
+import { MAP_SIZE } from '../data/roster.js?v=16';
 
 // Silky-Smooth Damped Warcraft III Angled Top-Down RTS Camera
 export class RTSCamera {

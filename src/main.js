@@ -5,15 +5,15 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { MAPS } from './data/roster.js';
-import { RTSCamera } from './engine/camera.js';
-import { TerrainSystem } from './engine/terrain.js';
-import { GameWorld } from './game/world.js';
-import { EnemyAI } from './game/ai.js';
-import { InputController } from './game/input.js';
-import { HUDController } from './ui/hud.js';
-import { MultiplayerManager } from './engine/net.js';
-import { sound } from './engine/audio.js';
+import { MAPS } from './data/roster.js?v=16';
+import { RTSCamera } from './engine/camera.js?v=16';
+import { TerrainSystem } from './engine/terrain.js?v=16';
+import { GameWorld } from './game/world.js?v=21';
+import { EnemyAI } from './game/ai.js?v=16';
+import { InputController } from './game/input.js?v=21';
+import { HUDController } from './ui/hud.js?v=21';
+import { MultiplayerManager } from './engine/net.js?v=16';
+import { sound } from './engine/audio.js?v=21';
 
 // BumCraft Main Entrypoint — Ultra PBR + Bloom Post-Processing + Dynamic Sky & Shadows
 
@@ -251,7 +251,6 @@ if (chatWrapEl && chatInputEl) {
 let netSyncTimer = 0;
 
 // Zero-Code 4-Player Shared Lobby (Auto-Join, Live Roster, Ready Sync, Map Crossfade, AI Rage & Press-Enter Chat!)
-const mpStatusEl = document.getElementById('mp-status');
 const lobbyModal = document.getElementById('lobby-modal');
 const lobbyBgA = document.getElementById('lobby-bg-a');
 const lobbyBgB = document.getElementById('lobby-bg-b');
@@ -296,7 +295,7 @@ const AI_DIFF_META = {
 });
 
 let activeBgLayer = 'A';
-let currentBgUrl = '';
+let currentBgUrl = LOBBY_MAP_BG.monrovia;
 function updateLobbyBackground(mapId) {
   const url = LOBBY_MAP_BG[mapId] || LOBBY_MAP_BG.monrovia;
   if (url === currentBgUrl || !lobbyBgA || !lobbyBgB) return;
@@ -631,12 +630,11 @@ function openLobbyModal(mode = 'online') {
   lobby.mode = mode;
   lobby.mapId = hud ? hud.selectedMapId : lobby.mapId;
   lobby.myReady = false;
-  document.getElementById('map-modal')?.classList.add('hidden');
   lobbyModal?.classList.remove('hidden');
   if (lobbyChatLog && lobbyChatLog.children.length === 0 && mode === 'online') {
     appendLobbyChat('', 'Send friends the BumCraft link — they join automatically.', true);
   }
-  if (!sound.lobbyMusicMuted) sound.startLobbyMusic();
+  if (!sound.lobbyMusicMuted) sound.setLobbyMood(mode === 'ai' ? lobby.aiDifficulty : 'normal');
   renderLobbyUI();
 }
 
@@ -655,7 +653,7 @@ window.openBumCraftLobby = (fromQuit = false) => {
     cleanUrl.searchParams.delete('map');
     window.history.replaceState({}, '', cleanUrl.toString());
   }
-  btnLeaveLobby?.classList.toggle('hidden', fromQuit);
+  btnLeaveLobby?.classList.toggle('hidden', fromQuit || !world);
   openLobbyModal(lobby.mode || 'online');
   if (lobby.mode === 'online' && net.role === 'SOLO') {
     net.connectSharedLobby().then(() => renderLobbyUI());
@@ -669,7 +667,6 @@ document.getElementById('btn-quit-lobby')?.addEventListener('click', () => {
 
 const net = new MultiplayerManager({
   onStatus: (status, state) => {
-    if (mpStatusEl) mpStatusEl.textContent = status;
     lobby.statusText = status;
     lobby.statusState = state || 'connecting';
     if (lobbyStatusLine && lobby.mode === 'online') {
@@ -839,7 +836,6 @@ const net = new MultiplayerManager({
     } else if (msg.type === 'startMatch') {
       lobby.active = false;
       lobbyModal?.classList.add('hidden');
-      document.getElementById('map-modal')?.classList.add('hidden');
       sound.stopLobbyMusic();
       startMatch(msg.mapId || 'monrovia', 'jason_schmidt', {
         localFaction: msg.faction || 'ENEMY',
@@ -921,6 +917,7 @@ tabLobbyOnline?.addEventListener('click', async () => {
   if (lobby.mode === 'online') return;
   lobby.mode = 'online';
   sound.click();
+  sound.setLobbyMood('normal');
   if (net.role === 'SOLO') {
     await net.connectSharedLobby();
   }
@@ -931,6 +928,7 @@ tabLobbyAi?.addEventListener('click', () => {
   if (lobby.mode === 'ai') return;
   lobby.mode = 'ai';
   sound.click();
+  sound.setLobbyMood(lobby.aiDifficulty);
   renderLobbyUI();
 });
 
@@ -938,6 +936,7 @@ lobbyDiffPills.forEach((pill) => {
   pill.addEventListener('click', () => {
     lobby.aiDifficulty = pill.dataset.diff || 'normal';
     sound.selectPop(true);
+    sound.setLobbyMood(lobby.aiDifficulty);
     renderLobbyUI();
   });
 });
@@ -962,7 +961,6 @@ btnLobbyStart?.addEventListener('click', () => {
   if (lobby.mode === 'ai') {
     lobby.active = false;
     lobbyModal?.classList.add('hidden');
-    document.getElementById('map-modal')?.classList.add('hidden');
     sound.stopLobbyMusic();
     net.disconnect();
     startMatch(lobby.mapId, 'jason_schmidt', { aiDifficulty: lobby.aiDifficulty });
@@ -982,7 +980,6 @@ btnLobbyStart?.addEventListener('click', () => {
 
   lobby.active = false;
   lobbyModal?.classList.add('hidden');
-  document.getElementById('map-modal')?.classList.add('hidden');
   sound.stopLobbyMusic();
 
   if (humanGuests.length === 0) {
@@ -1100,10 +1097,12 @@ function startMatch(mapId = 'monrovia', heroId = 'jason_schmidt', netOpts = {}) 
 
   if (!hud) {
     hud = new HUDController(world, cameraCtrl, null, (mId, hId) => startMatch(mId, hId));
+    hud.selectedMapId = mapId;
     input = new InputController(canvas, cameraCtrl, world, hud);
     input.sendNetCmd = (payload) => net.send(payload);
     hud.input = input;
   } else {
+    hud.selectedMapId = mapId;
     input.setWorld(world);
     input.sendNetCmd = (payload) => net.send(payload);
     hud.setWorld(world);
@@ -1147,9 +1146,6 @@ window.addEventListener('orientationchange', () => setTimeout(handleViewportResi
 // Auto-join the zero-code shared BumCraft Lobby immediately on load!
 const params = new URLSearchParams(window.location.search);
 const initialMap = MAPS[params.get('map')] ? params.get('map') : 'monrovia';
-startMatch(initialMap, 'jason_schmidt');
-
-hud.selectedMapId = initialMap;
 lobby.mapId = initialMap;
 openLobbyModal('online');
 net.connectSharedLobby(params.get('room') || null).then(() => renderLobbyUI());
@@ -1190,10 +1186,12 @@ function animate(now) {
     }
   }
 
-  if (ultraGfx) {
-    composer.render();
-  } else {
-    renderer.render(scene, cameraCtrl.camera);
+  if (!lobby.active && world) {
+    if (ultraGfx) {
+      composer.render();
+    } else {
+      renderer.render(scene, cameraCtrl.camera);
+    }
   }
 }
 requestAnimationFrame(animate);

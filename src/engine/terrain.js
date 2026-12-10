@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { MAP_SIZE } from '../data/roster.js';
-import { getTextures } from './textures.js';
+import { MAP_SIZE } from '../data/roster.js?v=16';
+import { getTextures } from './textures.js?v=16';
 
 // Stylized 3D California City & Park Terrain + Animated Water + Palm Trees + Streetlamps + Real-Time Fog of War
 export class TerrainSystem {
@@ -967,14 +967,14 @@ export class TerrainSystem {
     // Organic, Randomized Newspaper Clumps in the same base corners & alley pockets (looks like real street piles!)
     const paperClumps = [
       // Player SW Base natural newspaper clump (cleanly inside your Skid Row fence compound!)
-      { cx: -63.5, cz: 64.5, rx: 5.5, rz: 4.8, count: 12 },
+      { cx: -63.5, cz: 64.5, rx: 5.8, rz: 5.0, count: 15 },
       // Enemy NE Base mirror clump
-      { cx: 63.5, cz: -64.5, rx: 5.5, rz: 4.8, count: 12 },
+      { cx: 63.5, cz: -64.5, rx: 5.8, rz: 5.0, count: 15 },
       // Mid-map alley expansion clumps
-      { cx: -63.0, cz: 10.0, rx: 3.4, rz: 4.2, count: 6 },
-      { cx: 63.0, cz: -10.0, rx: 3.4, rz: 4.2, count: 6 },
-      { cx: -8.0, cz: -63.5, rx: 4.2, rz: 3.2, count: 6 },
-      { cx: 8.0, cz: 63.5, rx: 4.2, rz: 3.2, count: 6 },
+      { cx: -63.0, cz: 10.0, rx: 3.8, rz: 4.5, count: 9 },
+      { cx: 63.0, cz: -10.0, rx: 3.8, rz: 4.5, count: 9 },
+      { cx: -8.0, cz: -63.5, rx: 4.5, rz: 3.6, count: 9 },
+      { cx: 8.0, cz: 63.5, rx: 4.5, rz: 3.6, count: 9 },
     ];
 
     let stackId = 1;
@@ -982,7 +982,7 @@ export class TerrainSystem {
     for (const clump of paperClumps) {
       let spawned = 0;
       let tries = 0;
-      while (spawned < clump.count && tries < clump.count * 12) {
+      while (spawned < clump.count && tries < clump.count * 20) {
         tries++;
         // Clustered gaussian-like radial spread so it forms one natural dense mound/clump!
         const ang = rand() * Math.PI * 2;
@@ -997,7 +997,7 @@ export class TerrainSystem {
         if (this.mapConfig.goldMines.some((m) => Math.hypot(x - m.x, z - m.z) < 6.8)) continue;
         if (Math.hypot(x - this.mapConfig.playerStart.x, z - this.mapConfig.playerStart.z) < 9.5) continue;
         if (Math.hypot(x - this.mapConfig.enemyStart.x, z - this.mapConfig.enemyStart.z) < 9.5) continue;
-        if (placed.some((p) => Math.hypot(x - p.x, z - p.z) < 2.15)) continue;
+        if (placed.some((p) => Math.hypot(x - p.x, z - p.z) < 1.95)) continue;
 
         placed.push({ x, z });
         spawned++;
@@ -1078,13 +1078,14 @@ export class TerrainSystem {
         g.position.set(x, y, z);
         this.group.add(g);
 
+        const stackCapacity = hasNewsbox ? 550 : 400;
         this.trees.push({
           id: `paper_${stackId++}`,
           x,
           z,
           y,
-          lumber: 50,
-          maxLumber: 50,
+          lumber: stackCapacity,
+          maxLumber: stackCapacity,
           mesh: g,
           baseScale: scale,
           alive: true,

@@ -7,8 +7,8 @@ import {
   UNIT_TYPES,
   UPGRADES,
   XP_THRESHOLDS,
-} from '../data/roster.js';
-import { sound } from '../engine/audio.js';
+} from '../data/roster.js?v=16';
+import { sound } from '../engine/audio.js?v=21';
 
 // Classic Warcraft III Bottom HUD, Interactive Minimap, 3x4 Command Card, Hero Inventory & Map/Hero Picker
 export class HUDController {
@@ -147,7 +147,7 @@ export class HUDController {
       btn.classList.add('ui-pop');
       sound.click();
     };
-    ['bottom-hud', 'top-bar', 'left-rail', 'control-groups-bar', 'map-modal', 'hotkeys-modal'].forEach((id) => {
+    ['bottom-hud', 'top-bar', 'left-rail', 'control-groups-bar', 'hotkeys-modal'].forEach((id) => {
       const el = document.getElementById(id);
       if (el) el.addEventListener('pointerdown', triggerUiPop);
     });
@@ -194,15 +194,8 @@ export class HUDController {
         this.openSetupModal(true);
       });
     }
-    document.getElementById('close-map-modal').addEventListener('click', () => {
-      document.getElementById('map-modal').classList.add('hidden');
-    });
-    document.getElementById('btn-start-match').addEventListener('click', () => {
-      document.getElementById('map-modal').classList.add('hidden');
-      this.onStartMatch(this.selectedMapId, this.selectedHeroId);
-    });
-    document.getElementById('btn-restart').addEventListener('click', () => {
-      document.getElementById('gameover-modal').classList.add('hidden');
+    document.getElementById('btn-restart')?.addEventListener('click', () => {
+      document.getElementById('gameover-modal')?.classList.add('hidden');
       this.openSetupModal(false);
     });
 
@@ -218,60 +211,11 @@ export class HUDController {
         sound.click();
       }
     });
-
-    this.renderSetupModalCards();
   }
 
   openSetupModal(closable = false) {
     if (window.openBumCraftLobby) {
-      window.openBumCraftLobby();
-      return;
-    }
-    document.getElementById('close-map-modal').classList.toggle('hidden', !closable);
-    this.renderSetupModalCards();
-    document.getElementById('map-modal').classList.remove('hidden');
-  }
-
-  renderSetupModalCards() {
-    const mapGrid = document.getElementById('map-picker-grid');
-    mapGrid.innerHTML = '';
-    for (const m of Object.values(MAPS)) {
-      const btn = document.createElement('button');
-      btn.className = `picker-card ${this.selectedMapId === m.id ? 'selected' : ''}`;
-      btn.innerHTML = `
-        <div class="picker-icon">${m.icon}</div>
-        <div class="picker-name">${m.name}</div>
-        <div class="picker-sub">${m.subtitle}</div>
-        <div class="picker-desc">${m.desc}</div>
-      `;
-      btn.addEventListener('click', () => {
-        this.selectedMapId = m.id;
-        sound.click();
-        this.renderSetupModalCards();
-      });
-      mapGrid.appendChild(btn);
-    }
-
-    const heroGrid = document.getElementById('hero-picker-grid');
-    if (heroGrid) {
-      heroGrid.innerHTML = '';
-      for (const hid of HERO_IDS) {
-        const h = UNIT_TYPES[hid];
-        const btn = document.createElement('button');
-        btn.className = `picker-card ${this.selectedHeroId === hid ? 'selected' : ''}`;
-        btn.innerHTML = `
-          <div class="picker-icon">${h.icon}</div>
-          <div class="picker-name">${h.name}</div>
-          <div class="picker-sub">${h.title.replace('Hero — ', '')}</div>
-          <div class="picker-desc">HP ${h.maxHp} · Atk ${h.damage}</div>
-        `;
-        btn.addEventListener('click', () => {
-          this.selectedHeroId = hid;
-          sound.click();
-          this.renderSetupModalCards();
-        });
-        heroGrid.appendChild(btn);
-      }
+      window.openBumCraftLobby(!closable);
     }
   }
 
@@ -355,12 +299,25 @@ export class HUDController {
         const chosen = myRes.chosenHeroId;
         const lockedOtherHero = u.isHero && chosen && uid !== chosen;
         const isFreeFirst = u.isHero && !myRes.heroSummonedOnce;
+        const roleBadge = u.isHero
+          ? ''
+          : u.roleBadge || (u.isHealer ? 'HEAL' : u.isWorker ? '' : u.attackRange > 3 ? 'RANGED' : 'MELEE');
+        const roleClass =
+          roleBadge === 'MELEE' ? 'role-melee' : roleBadge === 'RANGED' ? 'role-ranged' : roleBadge === 'HEAL' ? 'role-heal' : '';
+        const roleTitleSuffix =
+          roleBadge === 'MELEE'
+            ? ' — ⚔️ Melee'
+            : roleBadge === 'RANGED'
+            ? ' — 🎯 Ranged'
+            : roleBadge === 'HEAL'
+            ? ' — 💚 Healer'
+            : '';
         slots[i] = {
           icon: u.icon,
           label: unitShortLabels[uid] || u.name,
           hotkey: u.hotkey,
           disabled: lockedOtherHero,
-          tooltipTitle: `${u.isHero ? (isFreeFirst ? 'Summon' : 'Revive') : 'Recruit'} ${u.name} (${u.hotkey})`,
+          tooltipTitle: `${u.isHero ? (isFreeFirst ? 'Summon' : 'Revive') : 'Recruit'} ${u.name} (${u.hotkey})${roleTitleSuffix}`,
           costs: isFreeFirst
             ? `⭐ FREE (Pick 1 Hero!) &nbsp;🍕 ${u.foodCost}`
             : `🥫 ${u.goldCost}${u.lumberCost ? ` &nbsp;📰 ${u.lumberCost}` : ''} &nbsp;🍕 ${u.foodCost}`,
@@ -518,7 +475,7 @@ export class HUDController {
         const canLearn = primary.skillPoints > 0 && cur < sp.maxLevel && primary.level >= req;
         slots[i] = {
           icon: sp.icon,
-          label: sp.name.split(' ')[0],
+          label: sp.shortLabel || sp.name.split(' ')[0],
           hotkey: sp.hotkey,
           altKey: sp.altKey,
           levelBadge: `${cur}/${sp.maxLevel}`,
@@ -664,21 +621,31 @@ export class HUDController {
         const lvl = primary.spellLevels[sid] || 0;
         const cd = Math.ceil(primary.spellCooldowns[sid] || 0);
         const mana = lvl > 0 ? sp.manaCost[lvl - 1] : 0;
+        const isPassive = sp.targetType === 'passive';
         slots[8 + idx] = {
           icon: sp.icon,
-          label: sp.name.split(' ')[0],
-          hotkey: sp.hotkey,
-          altKey: sp.altKey,
+          label: sp.shortLabel || sp.name.split(' ')[0],
+          hotkey: isPassive ? '' : sp.hotkey,
+          altKey: isPassive ? '' : sp.altKey,
           levelBadge: lvl > 0 ? `L${lvl}` : '',
           cooldown: cd,
-          disabled: lvl === 0 || sp.targetType === 'passive' || cd > 0 || primary.mana < mana,
+          passiveActive: isPassive && lvl > 0,
+          highlight: !isPassive && lvl > 0 && cd <= 0 && primary.mana >= mana,
+          disabled: lvl === 0 || isPassive || cd > 0 || primary.mana < mana,
           active: this.input.commandMode === 'spell' && this.input.pendingSpellId === sid,
-          tooltipTitle: `${sp.name} (${sp.hotkey}/${sp.altKey}) ${lvl > 0 ? `— Lv.${lvl}` : '— Unlearned (Press O)'}`,
-          costs: mana > 0 ? `💧 ${mana} Energy` : sp.targetType === 'passive' ? 'Passive Aura' : '',
+          tooltipTitle: isPassive
+            ? `${sp.name} — ${lvl > 0 ? `Active Passive (Lv.${lvl}/${sp.maxLevel})` : 'Passive (Press O to Learn)'}`
+            : `${sp.name} (${sp.hotkey}/${sp.altKey}) ${lvl > 0 ? `— Lv.${lvl}` : '— Press O to Learn'}`,
+          costs: isPassive ? '✨ Always-On Character Passive' : mana > 0 ? `💧 ${mana} Energy &nbsp;·&nbsp; Manual Super` : '',
           desc: sp.desc(Math.max(1, lvl)),
           action: () => {
+            if (isPassive) return;
             if (sp.targetType === 'instant') {
-              this.world.castHeroSpell(primary, sid, null);
+              if (this.world.isGuest && this.input.sendNetCmd) {
+                this.input.sendNetCmd({ type: 'cmd', action: 'castSpell', heroId: primary.id, spellId: sid });
+              } else {
+                this.world.castHeroSpell(primary, sid, null);
+              }
             } else {
               this.input.setMode('spell', sid);
             }
@@ -825,7 +792,7 @@ export class HUDController {
       document.getElementById('unit-title').textContent = 'Drag-box select your Crew or click a building';
       document.getElementById('unit-stats-grid').innerHTML = `
         <div class="stat-row"><span class="stat-label">KFC / Taco Bell</span><span class="stat-val">Supply Farm (B → F)</span></div>
-        <div class="stat-row"><span class="stat-label">Homeless Shelter</span><span class="stat-val">Moleman / Warthog (B → B)</span></div>
+        <div class="stat-row"><span class="stat-label">Homeless Shelter</span><span class="stat-val">Moleman (Melee) · Warthog (Ranged)</span></div>
         <div class="stat-row"><span class="stat-label">Select Hero</span><span class="stat-val">Press F1 / Skills O</span></div>
         <div class="stat-row"><span class="stat-label">Chain-Link Fence</span><span class="stat-val">B → W (Click &amp; Drag!)</span></div>
       `;
@@ -893,7 +860,7 @@ export class HUDController {
         statsEl.innerHTML = `
           <div class="stat-row"><span class="stat-label">Attack</span><span class="stat-val">${primary.damage}</span></div>
           <div class="stat-row"><span class="stat-label">Armor</span><span class="stat-val">${primary.armor}</span></div>
-          <div class="stat-row"><span class="stat-label">Range</span><span class="stat-val">${primary.type.attackRange > 3 ? 'Ranged' : 'Melee'}</span></div>
+          <div class="stat-row"><span class="stat-label">Combat</span><span class="stat-val">${primary.type.attackRange > 3 ? `🎯 Ranged (${primary.type.attackRange}m)` : '⚔️ Melee (Up Close)'}</span></div>
           <div class="stat-row"><span class="stat-label">Speed</span><span class="stat-val">${primary.type.moveSpeed.toFixed(1)}</span></div>
         `;
         queueWrap.classList.add('hidden');
@@ -1010,7 +977,7 @@ export class HUDController {
     // Only rebuild Command Card DOM when its buttons/states actually change — eliminates hover flicker & jitter!
     const sig = slots
       .map((s) =>
-        s ? `${s.label}|${s.hotkey}|${s.disabled ? 1 : 0}|${s.active ? 1 : 0}|${s.highlight ? 1 : 0}|${s.cooldown || 0}|${s.levelBadge || ''}` : '_'
+        s ? `${s.label}|${s.hotkey}|${s.disabled ? 1 : 0}|${s.active ? 1 : 0}|${s.highlight ? 1 : 0}|${s.passiveActive ? 1 : 0}|${s.cooldown || 0}|${s.levelBadge || ''}|${s.badgeClass || ''}` : '_'
       )
       .join(';');
     if (sig === this.lastCmdSignature) return;
@@ -1026,11 +993,11 @@ export class HUDController {
         continue;
       }
 
-      btn.className = `cmd-btn ${s.active ? 'active-mode' : ''} ${s.highlight ? 'skill-ready' : ''}`;
+      btn.className = `cmd-btn ${s.active ? 'active-mode' : ''} ${s.highlight ? 'skill-ready' : ''} ${s.passiveActive ? 'passive-active' : ''}`;
       btn.disabled = !!s.disabled;
       btn.innerHTML = `
         <span class="cmd-hotkey">${s.hotkey || ''}</span>
-        ${s.levelBadge ? `<span class="cmd-level">${s.levelBadge}</span>` : ''}
+        ${s.levelBadge ? `<span class="cmd-level ${s.badgeClass || ''}">${s.levelBadge}</span>` : ''}
         <div class="cmd-icon">${s.icon}</div>
         <div class="cmd-label">${s.label}</div>
         ${s.cooldown > 0 ? `<div class="cmd-cd">${s.cooldown}</div>` : ''}

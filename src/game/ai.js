@@ -141,14 +141,22 @@ export class EnemyAI {
     const army = w.units.filter((u) => u.alive && u.faction === 'ENEMY' && !u.type.isWorker);
     if (army.length < 3) return;
 
-    const playerBldgs = w.buildings.filter((b) => b.alive && b.faction === 'PLAYER');
-    if (playerBldgs.length === 0) return;
-    const targetBldg = playerBldgs[Math.floor(Math.random() * playerBldgs.length)];
+    const mainPlayerBldgs = w.buildings.filter((b) => b.alive && b.faction === 'PLAYER' && !b.type?.isWall);
+    const playerBldgs =
+      mainPlayerBldgs.length > 0
+        ? mainPlayerBldgs
+        : w.buildings.filter((b) => b.alive && b.faction === 'PLAYER');
+    const playerUnits = w.units.filter((u) => u.alive && u.faction === 'PLAYER');
+    if (playerBldgs.length === 0 && playerUnits.length === 0) return;
+    const targetEntity =
+      playerBldgs.length > 0
+        ? playerBldgs[Math.floor(Math.random() * playerBldgs.length)]
+        : playerUnits[Math.floor(Math.random() * playerUnits.length)];
 
     // Send scaled fraction of army on an attack-move push!
     const attackers = army.slice(0, Math.max(3, Math.ceil(army.length * this.cfg.waveFraction)));
     for (const unit of attackers) {
-      w.orderUnit(unit, { type: 'attackMove', x: targetBldg.x, z: targetBldg.z });
+      w.orderUnit(unit, { type: 'attackMove', x: targetEntity.x, z: targetEntity.z });
     }
   }
 }

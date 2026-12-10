@@ -9,7 +9,7 @@ import {
   UNIT_TYPES,
   UPGRADES,
   XP_THRESHOLDS,
-} from '../data/roster.js';
+} from '../data/roster.js?v=16';
 import {
   convertFenceMeshToGate,
   createBuildingMesh,
@@ -17,9 +17,9 @@ import {
   createItemDropMesh,
   createProjectileMesh,
   createUnitMesh,
-} from '../engine/meshes.js';
-import { sound } from '../engine/audio.js';
-import { PhysicsEngine } from '../engine/physics.js';
+} from '../engine/meshes.js?v=20';
+import { sound } from '../engine/audio.js?v=21';
+import { PhysicsEngine } from '../engine/physics.js?v=16';
 
 let nextEntityId = 1;
 
@@ -37,8 +37,17 @@ export class GameWorld {
     this.group = new THREE.Group();
     this.scene.add(this.group);
     this.physics = new PhysicsEngine(scene, terrain);
-    this.navSize = 80;
-    this.navGrid = new Uint8Array(this.navSize * this.navSize);
+    this.navSize = 160;
+    const navCells = this.navSize * this.navSize;
+    this.navGrid = new Uint8Array(navCells);
+    this.navGateCell = new Int16Array(navCells).fill(-1);
+    this.navGates = [];
+    this._aG = new Float32Array(navCells);
+    this._aF = new Float32Array(navCells);
+    this._aParent = new Int32Array(navCells);
+    this._aStamp = new Uint32Array(navCells);
+    this._aHeap = new Int32Array(navCells);
+    this._aRunId = 0;
     this.navVersion = 0;
 
     this.units = [];
@@ -47,6 +56,7 @@ export class GameWorld {
     this.projectiles = [];
     this.itemDrops = [];
     this.vfx = [];
+    this.activeSpecials = [];
     this.collapsingBuildings = [];
     this.rubbleCraters = [];
     this.floatingTexts = [];
@@ -138,6 +148,7 @@ export class GameWorld {
   }
 
   setupMapEntities() {
+    this._initializingMap = true;
     // 1. Gold Mines (Street Cash ATMs)
     for (const m of this.mapConfig.goldMines) {
       const mesh = createGoldMineMesh();
@@ -186,29 +197,40 @@ export class GameWorld {
       const rows = 18;
       const maxZ = minZ + rows * step; // 72.44
 
-      const placeFence = (fx, fz, rotY, asGate = false) => {
+      const placeFence = (fx, fz, rotY, asGate = false, gateSpan = 2) => {
         if (this.terrain.getHeight(fx, fz) <= this.mapConfig.waterLevel + 0.25) return;
         const wall = this.spawnBuilding('street_wall', fx, fz, true, rotY, 'PLAYER');
         if (wall && asGate) {
           wall.isGate = true;
+          wall.gateSpan = gateSpan;
           wall.gateLocked = false;
           wall.gateOpen = false;
           wall.gateAnim = 0;
-          convertFenceMeshToGate(wall.mesh, wall.type.size);
+          wall.maxHp = Math.round(wall.maxHp * 1.5);
+          wall.hp = wall.maxHp;
+          convertFenceMeshToGate(wall.mesh, wall.type.size, gateSpan);
         }
       };
 
-      // North & South fence lines (1 clean single Auto-Opening Gate centered on the North wall)
+      // North & South fence lines (1 wide Double-Swinging Auto-Opening Gate centered across bays 7-8 on the North wall)
       for (let i = 0; i < cols; i++) {
         const fx = minX + (i + 0.5) * step;
-        placeFence(fx, minZ, 0, i === 7);
+        if (i === 7) {
+          placeFence(minX + 8 * step, minZ, 0, true, 2);
+        } else if (i !== 8) {
+          placeFence(fx, minZ, 0, false);
+        }
         placeFence(fx, maxZ, 0, false);
       }
-      // West & East fence lines (1 clean single Auto-Opening Gate centered on the East wall)
+      // West & East fence lines (1 wide Double-Swinging Auto-Opening Gate centered across bays 8-9 on the East wall)
       for (let j = 0; j < rows; j++) {
         const fz = minZ + (j + 0.5) * step;
         placeFence(minX, fz, Math.PI / 2, false);
-        placeFence(maxX, fz, Math.PI / 2, j === 8);
+        if (j === 8) {
+          placeFence(maxX, minZ + 9 * step, Math.PI / 2, true, 2);
+        } else if (j !== 9) {
+          placeFence(maxX, fz, Math.PI / 2, false);
+        }
       }
     }
 
@@ -286,6 +308,7 @@ export class GameWorld {
       }
     }
 
+    this._initializingMap = false;
     this.rebuildNavGrid();
     this.updateFog();
   }
@@ -337,16 +360,24 @@ export class GameWorld {
       carryType: null,
       carryAmount: 0,
       gatherTimer: 0,
-      // Hero state
+      // Hero state: Manual Super Ability starts pre-unlocked at Lv.1, plus 1 Skill Point ready for your first Character Passive!
       level: 1,
       xp: 0,
       skillPoints: type.isHero ? 1 : 0,
       spellLevels: type.isHero
-        ? Object.fromEntries((type.spells || []).map((sid) => [sid, 0]))
+        ? Object.fromEntries(
+            (type.spells || []).map((sid) => [
+              sid,
+              HERO_SPELLS[sid]?.targetType !== 'passive' && HERO_SPELLS[sid]?.ultimate ? 1 : 0,
+            ])
+          )
         : {},
       spellCooldowns: type.isHero
         ? Object.fromEntries((type.spells || []).map((sid) => [sid, 0]))
         : {},
+      passiveHealTimer: 0,
+      passiveBonusSpeed: 0,
+      passiveSelfRegen: 0,
       inventory: type.isHero ? [null, null, null, null, null, null] : [],
       // World HP overlay element
       hpEl: null,
@@ -421,7 +452,7 @@ export class GameWorld {
     };
 
     this.buildings.push(b);
-    this.rebuildNavGrid();
+    if (!this._initializingMap) this.rebuildNavGrid();
     return b;
   }
 
@@ -582,12 +613,59 @@ export class GameWorld {
       return false;
     }
     res.gold -= cost;
+
+    // Automatically merge with an adjacent collinear Fence segment so every built Gate is a wide Double-Swinging Driveway Gate!
+    const rotY = building.rotationY || 0;
+    const tx = Math.cos(rotY);
+    const tz = -Math.sin(rotY);
+    let adj = null;
+    let bestAlong = Infinity;
+    for (const other of this.buildings) {
+      if (
+        other === building ||
+        !other.alive ||
+        !other.constructed ||
+        other.faction !== building.faction ||
+        !other.type?.isWall ||
+        other.isGate
+      ) {
+        continue;
+      }
+      const dx = other.x - building.x;
+      const dz = other.z - building.z;
+      const along = Math.abs(dx * tx + dz * tz);
+      const perp = Math.abs(-dx * tz + dz * tx);
+      if (along >= 1.15 && along <= 2.95 && perp <= 0.8 && along < bestAlong) {
+        bestAlong = along;
+        adj = other;
+      }
+    }
+
+    let gateSpan = 1.45;
+    if (adj) {
+      gateSpan = 2;
+      building.x = (building.x + adj.x) * 0.5;
+      building.z = (building.z + adj.z) * 0.5;
+      building.y = this.terrain.getHeight(building.x, building.z);
+      building.mesh.position.set(building.x, building.y, building.z);
+      building.maxHp = Math.round(building.maxHp * 1.5);
+      building.hp = Math.min(building.maxHp, building.hp + adj.hp * 0.6);
+      adj.alive = false;
+      adj.selected = false;
+      this.group.remove(adj.mesh);
+      if (adj.hpEl) {
+        adj.hpEl.remove();
+        adj.hpEl = null;
+      }
+    }
+
     building.isGate = true;
+    building.gateSpan = gateSpan;
     building.gateLocked = false;
     building.gateOpen = false;
     building.gateAnim = 0;
     building.selectPop = 1.0;
-    convertFenceMeshToGate(building.mesh, building.type.size);
+    convertFenceMeshToGate(building.mesh, building.type.size, gateSpan);
     this.rebuildNavGrid();
     sound.wallClank();
     this.physics.emitSparks(building.x, building.y + 1.5, building.z, 18, {
@@ -694,9 +772,162 @@ export class GameWorld {
     }
     hero.spellLevels[spellId] = cur + 1;
     hero.skillPoints--;
+    this.recalcHeroItemBonuses(hero);
     sound.levelUp();
     this.spawnFloatingText(hero.x, hero.y + 3.2, hero.z, `Learned ${sp.name} Lv.${cur + 1}!`, '#ffd854');
     return true;
+  }
+
+  triggerC4Blast(x, z, radius, unitDmg, bldgMult, stunDur, hero, bannerText = null, vfxColor = 0xf97316) {
+    const y = this.terrain.getHeight(x, z);
+    sound.c4Explosion();
+    if (this.callbacks.onShake) this.callbacks.onShake(1.1);
+    this.spawnRingVFX(x, z, radius * 1.05, vfxColor, 0.78);
+    this.spawnRingVFX(x, z, radius * 0.68, 0xfef08a, 0.5);
+    this.spawnRingVFX(x, z, radius * 0.4, 0xffffff, 0.34);
+    this.physics.spawnFlashLight(x, y + 3.2, z, vfxColor, 38, 34, 0.75);
+    this.physics.emitSparks(x, y + 1.2, z, 72, {
+      color: 0xfff3b0,
+      colorEnd: 0xff2a00,
+      speed: 19,
+      upBias: 8.5,
+      bounce: 0.58,
+      life: 1.05,
+      scale: 1.45,
+    });
+    this.physics.emitSmoke(x, y + 1.4, z, 32, {
+      color: 0x524b44,
+      colorEnd: 0x171615,
+      speed: 9.5,
+      upBias: 5.5,
+      life: 1.45,
+      scale: 1.9,
+    });
+    this.physics.applyRadialImpulse(x, y + 0.8, z, radius + 3.0, 26, this.units, hero?.faction);
+    if (bannerText) {
+      this.spawnFloatingText(x, y + 3.8, z, bannerText, '#fde047');
+    }
+
+    for (const u of this.units) {
+      if (!u.alive || (hero && u.faction === hero.faction)) continue;
+      const d = Math.hypot(u.x - x, u.z - z);
+      if (d <= radius) {
+        const falloff = 1 - (d / radius) * 0.25;
+        this.damageEntity(u, unitDmg * falloff, hero);
+        if (u.alive) {
+          u.stunTimer = Math.max(u.stunTimer, stunDur);
+          const ang = Math.atan2(u.z - z, u.x - x);
+          u.kbVx = (u.kbVx || 0) + Math.cos(ang) * 14;
+          u.kbVz = (u.kbVz || 0) + Math.sin(ang) * 14;
+          u.kbVy = Math.max(u.kbVy || 0, 8.5);
+        }
+      }
+    }
+    for (const b of this.buildings) {
+      if (!b.alive || (hero && b.faction === hero.faction)) continue;
+      const d = Math.hypot(b.x - x, b.z - z) - b.radius;
+      if (d <= radius) {
+        this.damageEntity(b, unitDmg * bldgMult, hero);
+      }
+    }
+  }
+
+  buildAirplaneSpecialMesh() {
+    const g = new THREE.Group();
+    const metal = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.3, metalness: 0.75 });
+    const stripe = new THREE.MeshStandardMaterial({ color: 0x1d4ed8, roughness: 0.4, metalness: 0.3 });
+    const redMat = new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0xdc2626, emissiveIntensity: 0.65 });
+    const glass = new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.15, metalness: 0.5 });
+    const dark = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.6 });
+
+    // Fuselage aligned along +Z (nose at +Z)
+    const fuselage = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.32, 4.8, 10), metal);
+    fuselage.rotation.x = Math.PI / 2;
+    const nose = new THREE.Mesh(new THREE.ConeGeometry(0.46, 1.15, 10), redMat);
+    nose.rotation.x = Math.PI / 2;
+    nose.position.z = 2.95;
+    const cockpit = new THREE.Mesh(new THREE.SphereGeometry(0.42, 9, 8), glass);
+    cockpit.scale.set(0.88, 0.72, 1.55);
+    cockpit.position.set(0, 0.34, 1.05);
+    const wings = new THREE.Mesh(new THREE.BoxGeometry(6.4, 0.12, 1.18), stripe);
+    wings.position.set(0, 0.04, 0.35);
+    const tailWing = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.1, 0.68), metal);
+    tailWing.position.set(0, 0.12, -2.15);
+    const tailFin = new THREE.Mesh(new THREE.BoxGeometry(0.12, 1.15, 0.85), redMat);
+    tailFin.position.set(0, 0.62, -2.1);
+
+    const prop = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.14, 0.06), dark);
+    prop.position.z = 3.56;
+    g.userData.prop = prop;
+    g.add(fuselage, nose, cockpit, wings, tailWing, tailFin, prop);
+    g.scale.setScalar(1.22);
+    return g;
+  }
+
+  buildToiletSpecialMesh() {
+    const g = new THREE.Group();
+    const porcelain = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.16, metalness: 0.12 });
+    const waterMat = new THREE.MeshStandardMaterial({
+      color: 0x38bdf8,
+      emissive: 0x0284c7,
+      emissiveIntensity: 0.7,
+      roughness: 0.12,
+      transparent: true,
+      opacity: 0.88,
+    });
+    const chrome = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.2, metalness: 0.9 });
+
+    const pedestal = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.52, 0.62, 10), porcelain);
+    pedestal.position.y = 0.31;
+    const bowl = new THREE.Mesh(new THREE.SphereGeometry(0.68, 12, 10), porcelain);
+    bowl.scale.set(0.95, 0.68, 1.18);
+    bowl.position.set(0, 0.78, 0.18);
+    const bowlWater = new THREE.Mesh(new THREE.CylinderGeometry(0.52, 0.45, 0.16, 12), waterMat);
+    bowlWater.position.set(0, 1.05, 0.18);
+    const tank = new THREE.Mesh(new THREE.BoxGeometry(1.05, 1.05, 0.46), porcelain);
+    tank.position.set(0, 1.48, -0.44);
+    const lid = new THREE.Mesh(new THREE.CylinderGeometry(0.56, 0.56, 0.09, 12), porcelain);
+    lid.rotation.x = Math.PI * 0.46;
+    lid.position.set(0, 1.54, -0.15);
+    const handle = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.08, 0.1), chrome);
+    handle.position.set(-0.56, 1.82, -0.32);
+    const geyser = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 0.42, 4.2, 12), waterMat);
+    geyser.position.set(0, 3.0, 0.18);
+    g.userData.geyser = geyser;
+
+    g.add(pedestal, bowl, bowlWater, tank, lid, handle, geyser);
+    g.scale.setScalar(1.35);
+    return g;
+  }
+
+  buildBurritoSpecialMesh() {
+    const g = new THREE.Group();
+    const foil = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.2, metalness: 0.88 });
+    const tortilla = new THREE.MeshStandardMaterial({ color: 0xf5deb3, roughness: 0.82 });
+    const c4Red = new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.55 });
+    const tape = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.5 });
+    const led = new THREE.MeshStandardMaterial({ color: 0xff2a2a, emissive: 0xff0000, emissiveIntensity: 2.4 });
+
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.46, 1.65, 12), foil);
+    body.rotation.z = Math.PI / 2;
+    const endL = new THREE.Mesh(new THREE.SphereGeometry(0.45, 10, 8), foil);
+    endL.position.x = -0.82;
+    const endR = new THREE.Mesh(new THREE.SphereGeometry(0.44, 10, 8), tortilla);
+    endR.position.x = 0.82;
+    const strap1 = new THREE.Mesh(new THREE.TorusGeometry(0.47, 0.055, 6, 14), tape);
+    strap1.rotation.y = Math.PI / 2;
+    strap1.position.x = -0.32;
+    const strap2 = strap1.clone();
+    strap2.position.x = 0.32;
+    const c4Brick = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.24, 0.38), c4Red);
+    c4Brick.position.set(0, 0.5, 0);
+    const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.13, 8, 8), led);
+    beacon.position.set(0, 0.66, 0);
+    g.userData.beacon = beacon;
+
+    g.add(body, endL, endR, strap1, strap2, c4Brick, beacon);
+    g.scale.setScalar(1.25);
+    return g;
   }
 
   castHeroSpell(hero, spellId, target = null) {
@@ -706,7 +937,7 @@ export class GameWorld {
     if (!sp || lvl <= 0 || sp.targetType === 'passive') return false;
     if ((hero.spellCooldowns[spellId] || 0) > 0) {
       if (hero.faction === 'PLAYER') {
-        this.notify(`${sp.name} is on cooldown!`, 'danger');
+        this.notify(`${sp.name} is recharging!`, 'danger');
         sound.error();
       }
       return false;
@@ -718,6 +949,87 @@ export class GameWorld {
         sound.error();
       }
       return false;
+    }
+
+    const eff = sp.effectType;
+
+    // 1. DAN BIGGLE — MAINFRAME ELECTRO-HACK (Instant 15m High-Voltage Chain Lightning Overload!)
+    if (eff === 'hackShock') {
+      hero.mana -= cost;
+      hero.spellCooldowns[spellId] = sp.cooldown[lvl - 1];
+      hero.castAnimTimer = 0.65;
+      sound.cyberZap();
+      if (this.callbacks.onShake) this.callbacks.onShake(0.75);
+      this.spawnRingVFX(hero.x, hero.z, sp.radius, 0x22d3ee, 0.72);
+      this.spawnRingVFX(hero.x, hero.z, sp.radius * 0.65, 0x4ade80, 0.52);
+      this.physics.spawnFlashLight(hero.x, hero.y + 3.0, hero.z, 0x22d3ee, 30, 26, 0.65);
+      this.spawnFloatingText(hero.x, hero.y + 3.6, hero.z, sp.bannerText, '#22d3ee');
+
+      const dmg = sp.damage[lvl - 1];
+      const stunDur = sp.stun[lvl - 1];
+      const boltGroup = new THREE.Group();
+      const boltMat = new THREE.MeshBasicMaterial({ color: 0x67e8f9, transparent: true, opacity: 0.95 });
+
+      const shockTarget = (ent, isBldg = false) => {
+        // Build jagged 3-segment 3D lightning arc from Dan's laptop to target!
+        const sx = hero.x;
+        const sy = hero.y + 1.45;
+        const sz = hero.z;
+        const ex = ent.x;
+        const ey = ent.y + (isBldg ? 1.8 : 1.15);
+        const ez = ent.z;
+        const pts = [
+          new THREE.Vector3(sx, sy, sz),
+          new THREE.Vector3(
+            THREE.MathUtils.lerp(sx, ex, 0.34) + (Math.random() - 0.5) * 1.4,
+            THREE.MathUtils.lerp(sy, ey, 0.34) + 0.9 + Math.random() * 0.8,
+            THREE.MathUtils.lerp(sz, ez, 0.34) + (Math.random() - 0.5) * 1.4
+          ),
+          new THREE.Vector3(
+            THREE.MathUtils.lerp(sx, ex, 0.68) + (Math.random() - 0.5) * 1.4,
+            THREE.MathUtils.lerp(sy, ey, 0.68) + 0.6 + Math.random() * 0.8,
+            THREE.MathUtils.lerp(sz, ez, 0.68) + (Math.random() - 0.5) * 1.4
+          ),
+          new THREE.Vector3(ex, ey, ez),
+        ];
+        for (let s = 0; s < 3; s++) {
+          const a = pts[s];
+          const b = pts[s + 1];
+          const segLen = a.distanceTo(b);
+          const cyl = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.085, segLen, 5), boltMat);
+          cyl.position.copy(a).add(b).multiplyScalar(0.5);
+          cyl.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.clone().sub(a).normalize());
+          boltGroup.add(cyl);
+        }
+
+        this.spawnPillarVFX(ent.x, ent.z, 0x22d3ee, 0.55);
+        this.physics.emitSparks(ent.x, ey, ent.z, 26, {
+          color: 0xa5f3fc,
+          colorEnd: 0x0284c7,
+          speed: 11,
+          upBias: 4.5,
+          bounce: 0.5,
+          life: 0.75,
+          scale: 1.1,
+        });
+        this.damageEntity(ent, isBldg ? dmg * 0.85 : dmg, hero);
+        if (!isBldg && ent.alive) {
+          ent.stunTimer = Math.max(ent.stunTimer, stunDur);
+          this.spawnFloatingText(ent.x, ent.y + 2.5, ent.z, '⚡ HACKED!', '#67e8f9');
+        }
+      };
+
+      for (const u of this.units) {
+        if (!u.alive || u.faction === hero.faction) continue;
+        if (Math.hypot(u.x - hero.x, u.z - hero.z) <= sp.radius) shockTarget(u, false);
+      }
+      for (const b of this.buildings) {
+        if (!b.alive || b.faction === hero.faction || b.type?.isWall) continue;
+        if (Math.hypot(b.x - hero.x, b.z - hero.z) - b.radius <= sp.radius) shockTarget(b, true);
+      }
+      this.group.add(boltGroup);
+      this.activeSpecials.push({ kind: 'hackBolts', mesh: boltGroup, mat: boltMat, age: 0, duration: 0.58 });
+      return true;
     }
 
     if (sp.targetType === 'instant' || sp.effectType === 'aoeNova') {
@@ -763,21 +1075,159 @@ export class GameWorld {
       return true;
     }
 
-    if (!target || !target.alive) return false;
-    const dist = Math.hypot(target.x - hero.x, target.z - hero.z);
+    if (!target || (!target.isPoint && !target.alive)) return false;
+    const tx = target.x;
+    const tz = target.z;
+    const dist = Math.hypot(tx - hero.x, tz - hero.z);
     if (dist > sp.range) {
       // Walk into spell range first
-      this.orderUnit(hero, { type: 'castSpell', spellId, target });
+      this.orderUnit(hero, { type: 'castSpell', spellId, target: target.isPoint ? { x: tx, z: tz, isPoint: true, alive: true } : target });
       return true;
     }
 
     hero.mana -= cost;
     hero.spellCooldowns[spellId] = sp.cooldown[lvl - 1];
-    hero.castAnimTimer = 0.54;
-    sound.spellCast();
+    hero.rotation = Math.atan2(tx - hero.x, tz - hero.z);
+    hero.castAnimTimer = 0.58;
 
-    const eff = sp.effectType || (spellId === 'rally_mend' ? 'heal' : 'stunBolt');
-    if (eff === 'heal') {
+    // 2. JASON SCHMIDT — MAYDAY AIRPLANE CRASH STRIKE!
+    if (eff === 'airplaneCrash') {
+      sound.planeDive();
+      const ty = this.terrain.getHeight(tx, tz);
+      const approachAng = Math.atan2(tz - hero.z, tx - hero.x);
+      const sx = tx - Math.cos(approachAng) * 20;
+      const sz = tz - Math.sin(approachAng) * 20;
+      const sy = ty + 25;
+      const planeMesh = this.buildAirplaneSpecialMesh();
+      planeMesh.position.set(sx, sy, sz);
+      planeMesh.lookAt(tx, ty + 0.6, tz);
+      this.group.add(planeMesh);
+      this.spawnRingVFX(tx, tz, sp.radius * 0.55, 0xef4444, 0.82);
+      this.spawnFloatingText(hero.x, hero.y + 3.4, hero.z, '📻 MAYDAY AIRSTRIKE INBOUND!', '#fb923c');
+
+      this.activeSpecials.push({
+        kind: 'airplaneCrash',
+        mesh: planeMesh,
+        sx,
+        sy,
+        sz,
+        tx,
+        ty,
+        tz,
+        age: 0,
+        duration: 0.82,
+        radius: sp.radius,
+        damage: sp.damage[lvl - 1],
+        stun: sp.stun[lvl - 1],
+        bannerText: sp.bannerText,
+        hero,
+      });
+      return true;
+    }
+
+    // 3. ANDREW HOLCOMB — OVERFLOWING TOILET TSUNAMI (Washes Everybody Away!)
+    if (eff === 'toiletFlood') {
+      sound.toiletFlood();
+      const ty = this.terrain.getHeight(tx, tz);
+      const toiletMesh = this.buildToiletSpecialMesh();
+      toiletMesh.position.set(tx, ty, tz);
+      this.group.add(toiletMesh);
+      if (this.callbacks.onShake) this.callbacks.onShake(0.65);
+      this.spawnFloatingText(tx, ty + 3.8, tz, sp.bannerText, '#38bdf8');
+
+      // Immediate eruption splash + sustained tidal push over 1.45s!
+      const dmg = sp.damage[lvl - 1];
+      const stunDur = sp.stun[lvl - 1];
+      for (const u of this.units) {
+        if (!u.alive || u.faction === hero.faction) continue;
+        const d = Math.hypot(u.x - tx, u.z - tz);
+        if (d <= sp.radius) {
+          this.damageEntity(u, dmg, hero);
+          if (u.alive) u.stunTimer = Math.max(u.stunTimer, stunDur);
+        }
+      }
+      for (const b of this.buildings) {
+        if (!b.alive || b.faction === hero.faction) continue;
+        if (Math.hypot(b.x - tx, b.z - tz) - b.radius <= sp.radius) {
+          this.damageEntity(b, dmg * 0.9, hero);
+        }
+      }
+
+      this.activeSpecials.push({
+        kind: 'toiletFlood',
+        mesh: toiletMesh,
+        tx,
+        ty,
+        tz,
+        age: 0,
+        duration: 1.5,
+        waveTick: 0,
+        radius: sp.radius,
+        hero,
+      });
+      return true;
+    }
+
+    // 4. MATT KELLY — C4 EXPLODING SUPREME BURRITO!
+    if (eff === 'burritoBomb') {
+      sound.spellCast();
+      const ty = this.terrain.getHeight(tx, tz);
+      const burritoMesh = this.buildBurritoSpecialMesh();
+      const sx = hero.x;
+      const sy = hero.y + 1.8;
+      const sz = hero.z;
+      burritoMesh.position.set(sx, sy, sz);
+      this.group.add(burritoMesh);
+      this.spawnFloatingText(hero.x, hero.y + 3.3, hero.z, '🌯 FIRE IN THE HOLE!', '#fbbf24');
+
+      this.activeSpecials.push({
+        kind: 'burritoBomb',
+        mesh: burritoMesh,
+        sx,
+        sy,
+        sz,
+        tx,
+        ty,
+        tz,
+        age: 0,
+        flightDur: 0.52,
+        duration: 1.18,
+        beeps: 0,
+        radius: sp.radius,
+        damage: sp.damage[lvl - 1],
+        stun: sp.stun[lvl - 1],
+        bannerText: sp.bannerText,
+        hero,
+      });
+      return true;
+    }
+
+    // 5. TYLER PITTERLE — SKY-HIGH MEGA KICKFLIP SHOCKWAVE SLAM!
+    if (eff === 'kickflipShockwave') {
+      sound.spellCast();
+      const ty = this.terrain.getHeight(tx, tz);
+      this.spawnFloatingText(hero.x, hero.y + 3.4, hero.z, '🛹 SKY KICKFLIP!', '#fb923c');
+      this.activeSpecials.push({
+        kind: 'kickflipShockwave',
+        sx: hero.x,
+        sz: hero.z,
+        tx,
+        ty,
+        tz,
+        age: 0,
+        duration: 0.58,
+        radius: sp.radius,
+        damage: sp.damage[lvl - 1],
+        stun: sp.stun[lvl - 1],
+        bannerText: sp.bannerText,
+        hero,
+      });
+      return true;
+    }
+
+    sound.spellCast();
+    const fallbackEff = eff || (spellId === 'rally_mend' ? 'heal' : 'stunBolt');
+    if (fallbackEff === 'heal') {
       const col = sp.vfxColor ?? 0x52ffb8;
       this.spawnPillarVFX(target.x, target.z, col, 0.68);
       this.physics.spawnFlashLight(target.x, target.y + 2.2, target.z, col, 15, 14, 0.5);
@@ -846,12 +1296,30 @@ export class GameWorld {
     let bonusHp = 0;
     let bonusArmor = 0;
     let bonusDmg = 0;
+    let bonusSpeed = 0;
+    let selfRegen = 0;
     for (const item of hero.inventory) {
       if (!item) continue;
       if (item.bonusHp) bonusHp += item.bonusHp;
       if (item.bonusArmor) bonusArmor += item.bonusArmor;
       if (item.bonusDamage) bonusDmg += item.bonusDamage;
     }
+    // Apply Character Passive Skill stat bonuses!
+    for (const sid of hero.type.spells || []) {
+      const slvl = hero.spellLevels?.[sid] || 0;
+      if (slvl <= 0) continue;
+      const sp = HERO_SPELLS[sid];
+      if (!sp || sp.targetType !== 'passive') continue;
+      const idx = Math.min(slvl - 1, (sp.maxLevel || 3) - 1);
+      if (sp.bonusHp) bonusHp += sp.bonusHp[idx] || 0;
+      if (sp.bonusDamage) bonusDmg += sp.bonusDamage[idx] || 0;
+      if (sp.armorBonus && sp.effectType === 'passiveAura') bonusArmor += sp.armorBonus[idx] || 0;
+      if (sp.bonusSpeed) bonusSpeed += sp.bonusSpeed[idx] || 0;
+      if (sp.selfRegen) selfRegen += sp.selfRegen[idx] || 0;
+    }
+    hero.passiveBonusSpeed = bonusSpeed;
+    hero.passiveSelfRegen = selfRegen;
+
     const atkLvl = this.getUpgradeLevel(hero.faction, 'street_gear');
     const cardLvl = this.getUpgradeLevel(hero.faction, 'cardboard_armor');
     const lvlBonus = hero.level - 1;
@@ -1235,14 +1703,20 @@ export class GameWorld {
 
   checkWinLoss() {
     if (this.gameOver) return;
-    const myBldgs = this.buildings.filter((b) => b.alive && b.faction === this.localFaction);
+    // Fences/Gates do NOT count toward survival — victory triggers once all main buildings AND all characters are wiped out!
+    const hasActiveForces = (faction) => {
+      const hasMainBuilding = this.buildings.some(
+        (b) => b.alive && b.faction === faction && !b.type?.isWall
+      );
+      if (hasMainBuilding) return true;
+      return this.units.some((u) => u.alive && u.faction === faction);
+    };
     const foeFaction = this.localFaction === 'PLAYER' ? 'ENEMY' : 'PLAYER';
-    const foeBldgs = this.buildings.filter((b) => b.alive && b.faction === foeFaction);
-    if (foeBldgs.length === 0) {
+    if (!hasActiveForces(foeFaction)) {
       this.gameOver = 'VICTORY';
       sound.levelUp();
       if (this.callbacks.onGameOver) this.callbacks.onGameOver('VICTORY');
-    } else if (myBldgs.length === 0) {
+    } else if (!hasActiveForces(this.localFaction)) {
       this.gameOver = 'DEFEAT';
       sound.alert();
       if (this.callbacks.onGameOver) this.callbacks.onGameOver('DEFEAT');
@@ -1286,6 +1760,8 @@ export class GameWorld {
           b.constructed ? 1 : 0,
           +b.buildProgress.toFixed(2),
           b.queue.map((q) => ({ kind: q.kind, id: q.id, remaining: +q.remaining.toFixed(1), total: q.total })),
+          b.isGate ? +(b.gateSpan || 2).toFixed(2) : 0,
+          b.gateLocked ? 1 : 0,
         ]),
     };
   }
@@ -1329,11 +1805,30 @@ export class GameWorld {
     // Sync Buildings
     const seenBldgs = new Set();
     for (const row of snap.buildings) {
-      const [id, typeId, faction, x, z, rotY, hp, constructed, prog, queue] = row;
+      const [id, typeId, faction, x, z, rotY, hp, constructed, prog, queue, gateSpan, gateLocked] = row;
       seenBldgs.add(id);
       let b = this.buildings.find((e) => e.id === id);
       if (!b) b = this.spawnBuilding(typeId, x, z, !!constructed, rotY, faction, id);
       if (!b) continue;
+      if (Math.abs(b.x - x) > 0.01 || Math.abs(b.z - z) > 0.01) {
+        b.x = x;
+        b.z = z;
+        b.y = this.terrain.getHeight(x, z);
+        b.mesh.position.set(b.x, b.y, b.z);
+        this.rebuildNavGrid();
+      }
+      if (gateSpan && !b.isGate) {
+        b.isGate = true;
+        b.gateSpan = gateSpan;
+        b.gateOpen = false;
+        b.gateAnim = 0;
+        convertFenceMeshToGate(b.mesh, b.type.size, gateSpan);
+        this.rebuildNavGrid();
+      }
+      if (b.isGate && b.gateLocked !== !!gateLocked) {
+        b.gateLocked = !!gateLocked;
+        this.rebuildNavGrid();
+      }
       b.hp = hp;
       b.constructed = !!constructed;
       b.buildProgress = prog;
@@ -1420,7 +1915,11 @@ export class GameWorld {
       if (h) this.learnHeroSpell(h, cmd.spellId);
     } else if (cmd.action === 'castSpell') {
       const h = findUnit(cmd.heroId);
-      const t = cmd.targetId ? findAny(cmd.targetId) : null;
+      const t = cmd.targetId
+        ? findAny(cmd.targetId)
+        : typeof cmd.x === 'number' && typeof cmd.z === 'number'
+        ? { x: cmd.x, z: cmd.z, isPoint: true, alive: true }
+        : null;
       if (h) this.castHeroSpell(h, cmd.spellId, t);
     } else if (cmd.action === 'rally') {
       const b = findBldg(cmd.bldgId);
@@ -1507,14 +2006,22 @@ export class GameWorld {
       }
     }
     if (!best) {
+      let bestWall = null;
+      let bestWallD = maxRange;
       for (const b of this.buildings) {
         if (!b.alive || b.faction === faction || b.faction === 'NEUTRAL') continue;
         const d = Math.hypot(b.x - x, b.z - z) - b.radius;
-        if (d < bestD) {
+        if (b.type?.isWall) {
+          if (d < bestWallD) {
+            bestWallD = d;
+            bestWall = b;
+          }
+        } else if (d < bestD) {
           bestD = d;
           best = b;
         }
       }
+      if (!best) best = bestWall;
     }
     return best;
   }
@@ -1660,8 +2167,8 @@ export class GameWorld {
           for (const u of this.units) {
             if (!u.alive) continue;
             const d = Math.hypot(u.x - b.x, u.z - b.z);
-            if (u.faction === b.faction && d < 4.8) allyNear = true;
-            else if (u.faction !== b.faction && u.faction !== 'NEUTRAL' && d < 3.6) enemyNear = true;
+            if (u.faction === b.faction && d < 6.0) allyNear = true;
+            else if (u.faction !== b.faction && u.faction !== 'NEUTRAL' && d < 4.2) enemyNear = true;
           }
           shouldOpen = allyNear && !enemyNear;
         }
@@ -1951,8 +2458,41 @@ export class GameWorld {
           for (const sid of Object.keys(u.spellCooldowns)) {
             u.spellCooldowns[sid] = Math.max(0, u.spellCooldowns[sid] - dt);
           }
-          u.hp = Math.min(u.maxHp, u.hp + (u.type.hpRegen || 1.5) * dt);
+          u.hp = Math.min(u.maxHp, u.hp + ((u.type.hpRegen || 1.5) + (u.passiveSelfRegen || 0)) * dt);
           if (u.mesh.userData.aura) u.mesh.userData.aura.rotation.z += dt * 0.8;
+
+          // Character Passive Auto-Heal Pulse (Andrew's BART Bleach Auto-Scrub & Dan's Kaiser Auto-Hotfix Bot!)
+          for (const spId of u.type.spells || []) {
+            const plvl = u.spellLevels?.[spId] || 0;
+            if (plvl <= 0) continue;
+            const psp = HERO_SPELLS[spId];
+            if (psp?.autoHealPulse) {
+              u.passiveHealTimer = (u.passiveHealTimer || 0) - dt;
+              if (u.passiveHealTimer <= 0) {
+                let bestAlly = null;
+                let bestPct = 0.98;
+                for (const ally of this.units) {
+                  if (!ally.alive || ally.faction !== u.faction || ally.hp >= ally.maxHp) continue;
+                  if (Math.hypot(ally.x - u.x, ally.z - u.z) <= 13.5) {
+                    const pct = ally.hp / ally.maxHp;
+                    if (pct < bestPct) {
+                      bestPct = pct;
+                      bestAlly = ally;
+                    }
+                  }
+                }
+                if (bestAlly) {
+                  u.passiveHealTimer = psp.autoHealInterval || 3.0;
+                  const healAmt = Math.min(bestAlly.maxHp - bestAlly.hp, psp.autoHealPulse[plvl - 1] || 55);
+                  bestAlly.hp += healAmt;
+                  this.spawnPillarVFX(bestAlly.x, bestAlly.z, psp.vfxColor || 0x38bdf8, 0.45);
+                  this.spawnFloatingText(bestAlly.x, bestAlly.y + 2.5, bestAlly.z, `${psp.icon} +${Math.round(healAmt)}`, '#5cff8d');
+                } else {
+                  u.passiveHealTimer = 0.6;
+                }
+              }
+            }
+          }
         }
         u.mana = Math.min(u.maxMana, u.mana + (u.type.manaRegen || 1.2) * dt);
       }
@@ -2095,7 +2635,7 @@ export class GameWorld {
           moving = this.performCombatStep(u, ord.target, dt, false);
         }
       } else if (ord.type === 'castSpell') {
-        if (!ord.target || !ord.target.alive) {
+        if (!ord.target || (!ord.target.isPoint && !ord.target.alive)) {
           u.order = null;
         } else {
           const sp = HERO_SPELLS[ord.spellId];
@@ -2135,8 +2675,17 @@ export class GameWorld {
           u.order = null;
         } else {
           const dist = Math.hypot(b.x - u.x, b.z - u.z);
-          if (dist > b.radius + u.radius + 1.1) {
-            moving = this.moveToward(u, b.x, b.z, dt, b.radius + u.radius + 0.7);
+        const reach = b.radius + u.radius + (b.type?.isWall ? 1.35 : 1.15);
+          if (dist > reach) {
+            moving = this.moveToward(u, b.x, b.z, dt, b.radius + u.radius + 0.72, b.id);
+            if ((u.stuckTimer || 0) > 1.35) {
+              u.stuckTimer = 0;
+              const altB = this.findNearestUnfinishedBuilding(u.faction, u.x, u.z, 35);
+              if (altB && altB !== b) {
+                ord.target = altB;
+                u.path = null;
+              }
+            }
           } else {
             u.rotation = Math.atan2(b.x - u.x, b.z - u.z);
             u.swingTimer = 0.25;
@@ -2902,6 +3451,45 @@ export class GameWorld {
           if (u.typeId === 'hans_moleman' && Math.random() < 0.6) sound.molemanGrunt(0.95);
           else if (u.faction === 'PLAYER' || target.faction === 'PLAYER') sound.hit();
           this.damageEntity(target, u.damage, u);
+
+          // Trigger Hero Passive Combat Procs (Wrench Bash, Plunger Suction Splash, Diablo Fire Cleave, RGB Static Shock, Shin Crack!)
+          if (u.type.isHero) {
+            for (const spId of u.type.spells || []) {
+              const plvl = u.spellLevels?.[spId] || 0;
+              if (plvl <= 0) continue;
+              const psp = HERO_SPELLS[spId];
+              if (!psp || psp.effectType !== 'passiveCombat') continue;
+              const idx = Math.min(plvl - 1, (psp.maxLevel || 3) - 1);
+
+              if (psp.cleaveSplash) {
+                const splashDmg = u.damage * (psp.cleaveSplash[idx] || 0.4);
+                this.physics.emitSparks(target.x, target.y + 1.1, target.z, 12, {
+                  color: psp.vfxColor || 0xef4444,
+                  colorEnd: 0xffffff,
+                  speed: 6.5,
+                  life: 0.45,
+                });
+                for (const foe of this.units) {
+                  if (!foe.alive || foe === target || foe.faction === u.faction) continue;
+                  if (Math.hypot(foe.x - target.x, foe.z - target.z) <= 3.2) {
+                    this.damageEntity(foe, splashDmg, u);
+                  }
+                }
+              }
+
+              if (psp.bashChance && target.kind === 'unit' && target.alive && Math.random() < (psp.bashChance[idx] || 0.25)) {
+                target.stunTimer = Math.max(target.stunTimer, psp.bashStun || 1.25);
+                this.physics.emitSparks(target.x, target.y + 1.4, target.z, 16, {
+                  color: psp.vfxColor || 0xfacc15,
+                  colorEnd: 0xffffff,
+                  speed: 7.5,
+                  upBias: 3.5,
+                  life: 0.5,
+                });
+                this.spawnFloatingText(target.x, target.y + 2.5, target.z, `${psp.icon} STUN!`, '#fde047');
+              }
+            }
+          }
         }
       }
       return false;
@@ -2911,8 +3499,24 @@ export class GameWorld {
     return false;
   }
 
+  isWorkerSlotClear(x, z, worker, ignoreId = null) {
+    const limit = MAP_SIZE * 0.465;
+    if (Math.abs(x) > limit || Math.abs(z) > limit) return false;
+    if (this.terrain.getHeight(x, z) <= this.mapConfig.waterLevel + 0.15) return false;
+    const pad = worker.radius + 0.22;
+    for (const b of this.buildings) {
+      if (!b.alive || b.id === ignoreId) continue;
+      if (b.isGate && !b.gateLocked && b.faction === worker.faction) continue;
+      if (this.getBuildingPenetration(x, z, pad, b) > 0) return false;
+    }
+    for (const obs of this.terrain.obstacles || []) {
+      if (Math.hypot(x - obs.x, z - obs.z) < obs.radius + pad) return false;
+    }
+    return true;
+  }
+
   // Assign each worker a unique, non-overlapping perimeter slot around a Dumpster (or Drop-Off)
-  // so Can Collectors fan out neatly shoulder-to-shoulder instead of piling on top of each other!
+  // that never overlaps a nearby Fence, corner, or building!
   getWorkerRingSlot(target, worker, extraPad = 0.55, isMine = true) {
     const peers = this.units.filter(
       (o) =>
@@ -2927,7 +3531,6 @@ export class GameWorld {
     peers.sort((a, b) => (a.id < b.id ? -1 : 1));
     const idx = Math.max(0, peers.indexOf(worker));
 
-    // Face the center of the fan toward the nearest drop-off (for mines) or toward the worker's mine (for drop-offs)
     let baseAngle = Math.PI * 0.25;
     if (isMine) {
       const drop = this.findNearestDropOff(worker.faction, 'gold', target.x, target.z);
@@ -2937,13 +3540,25 @@ export class GameWorld {
       if (mine) baseAngle = Math.atan2(mine.z - target.z, mine.x - target.x);
     }
 
-    // Fan slots outward alternating left/right around the perimeter: 0, +1, -1, +2, -2, +3, -3...
-    const stepIdx = idx === 0 ? 0 : (idx % 2 === 1 ? 1 : -1) * Math.ceil(idx / 2);
-    const angle = baseAngle + stepIdx * 0.62;
     const dist = (target.radius || 2.6) + worker.radius + extraPad;
+    const validSlots = [];
+    for (let k = 0; k < 14; k++) {
+      const stepIdx = k === 0 ? 0 : (k % 2 === 1 ? 1 : -1) * Math.ceil(k / 2);
+      const angle = baseAngle + stepIdx * 0.46;
+      const sx = target.x + Math.cos(angle) * dist;
+      const sz = target.z + Math.sin(angle) * dist;
+      if (this.isWorkerSlotClear(sx, sz, worker, target.id)) {
+        validSlots.push({ x: sx, z: sz });
+      }
+    }
+    if (validSlots.length > 0) {
+      return validSlots[idx % validSlots.length];
+    }
+    const fallbackStep = idx === 0 ? 0 : (idx % 2 === 1 ? 1 : -1) * Math.ceil(idx / 2);
+    const fallbackAng = baseAngle + fallbackStep * 0.55;
     return {
-      x: target.x + Math.cos(angle) * dist,
-      z: target.z + Math.sin(angle) * dist,
+      x: target.x + Math.cos(fallbackAng) * dist,
+      z: target.z + Math.sin(fallbackAng) * dist,
     };
   }
 
@@ -3064,7 +3679,7 @@ export class GameWorld {
           u.carryType = 'lumber';
           u.carryAmount = take;
           u.path = null;
-          const frac = Math.max(0.25, tree.lumber / tree.maxLumber);
+          const frac = 0.38 + 0.62 * (tree.lumber / tree.maxLumber);
           tree.mesh.scale.setScalar(tree.baseScale * frac);
           if (tree.lumber <= 0) {
             tree.alive = false;
@@ -3100,7 +3715,7 @@ export class GameWorld {
     return best;
   }
 
-  // === REAL-TIME 80x80 A* NAVIGATION GRID FOR SMART WORKER & SQUAD PATHFINDING ===
+  // === REAL-TIME 160x160 BINARY-HEAP A* NAVIGATION GRID WITH FACTION-AWARE GATE CORRIDORS ===
   worldToNav(x, z) {
     const N = this.navSize;
     const gx = Math.floor(((x + MAP_SIZE * 0.5) / MAP_SIZE) * N);
@@ -3116,75 +3731,175 @@ export class GameWorld {
     };
   }
 
+  // Capsule-aware building distance helper (handles Double-Wide Gates cleanly when locked or blocking enemies!)
+  getBuildingClosestPoint(x, z, b) {
+    if (b.isGate && (b.gateSpan || 1) > 1.1) {
+      const halfSeg = ((b.gateSpan || 1) - 1) * 1.09;
+      const rot = b.rotationY || 0;
+      const tx = Math.cos(rot);
+      const tz = -Math.sin(rot);
+      const proj = Math.max(-halfSeg, Math.min(halfSeg, (x - b.x) * tx + (z - b.z) * tz));
+      return { x: b.x + tx * proj, z: b.z + tz * proj };
+    }
+    return { x: b.x, z: b.z };
+  }
+
+  getBuildingPenetration(x, z, unitRad, b) {
+    const cp = this.getBuildingClosestPoint(x, z, b);
+    const d = Math.hypot(x - cp.x, z - cp.z);
+    return b.radius + unitRad - d;
+  }
+
   rebuildNavGrid() {
     const N = this.navSize;
     const grid = this.navGrid;
+    const gateCells = this.navGateCell;
     grid.fill(0);
+    gateCells.fill(-1);
+    this.navGates.length = 0;
+
     const cell = MAP_SIZE / N;
     const half = MAP_SIZE * 0.5;
     const waterY = this.mapConfig.waterLevel + 0.05;
 
     for (let gz = 0; gz < N; gz++) {
       const wz = -half + (gz + 0.5) * cell;
+      const row = gz * N;
       for (let gx = 0; gx < N; gx++) {
         const wx = -half + (gx + 0.5) * cell;
         if (this.terrain.getHeight(wx, wz) <= waterY) {
-          grid[gz * N + gx] = 1;
+          grid[row + gx] = 1;
         }
       }
     }
+
+    const markCircle = (wx, wz, rad, val) => {
+      const rCells = Math.ceil(rad / cell);
+      const [cx, cz] = this.worldToNav(wx, wz);
+      const rad2 = rad * rad;
+      for (let dz = -rCells; dz <= rCells; dz++) {
+        const gz = cz + dz;
+        if (gz < 0 || gz >= N) continue;
+        const pz = -half + (gz + 0.5) * cell - wz;
+        const row = gz * N;
+        for (let dx = -rCells; dx <= rCells; dx++) {
+          const gx = cx + dx;
+          if (gx < 0 || gx >= N) continue;
+          const px = -half + (gx + 0.5) * cell - wx;
+          if (px * px + pz * pz <= rad2) {
+            grid[row + gx] = val;
+          }
+        }
+      }
+    };
+
+    // 1. Stamp solid buildings, fences & locked gates
     for (const b of this.buildings) {
       if (!b.alive) continue;
-      if (b.isGate && !b.gateLocked) continue; // Unlocked gates allow friendly pathing right through!
-      const rad = b.radius + 0.72;
-      const rCells = Math.ceil(rad / cell);
-      const [cx, cz] = this.worldToNav(b.x, b.z);
-      for (let dz = -rCells; dz <= rCells; dz++) {
-        const gz = cz + dz;
-        if (gz < 0 || gz >= N) continue;
-        for (let dx = -rCells; dx <= rCells; dx++) {
-          const gx = cx + dx;
-          if (gx < 0 || gx >= N) continue;
-          const wp = this.navToWorld(gx, gz);
-          if (Math.hypot(wp.x - b.x, wp.z - b.z) <= rad) {
-            grid[gz * N + gx] = 1;
-          }
+      if (b.isGate && !b.gateLocked) continue;
+      const pad = b.type?.isWall ? 0.36 : 0.68;
+      if (b.isGate && (b.gateSpan || 1) > 1.1) {
+        // Locked wide gate seals its entire span
+        const halfSeg = ((b.gateSpan || 1) - 1) * 1.09;
+        const tx = Math.cos(b.rotationY || 0);
+        const tz = -Math.sin(b.rotationY || 0);
+        for (const s of [-halfSeg, 0, halfSeg]) {
+          markCircle(b.x + tx * s, b.z + tz * s, b.radius + pad, 1);
         }
+      } else {
+        markCircle(b.x, b.z, b.radius + pad, 1);
       }
     }
+
+    // 2. Stamp solid city landmark obstacles
     for (const obs of this.terrain.obstacles || []) {
-      const rad = obs.radius + 0.72;
-      const rCells = Math.ceil(rad / cell);
-      const [cx, cz] = this.worldToNav(obs.x, obs.z);
+      markCircle(obs.x, obs.z, obs.radius + 0.68, 1);
+    }
+
+    // 3. Explicitly carve faction-aware walkthrough doorways across every unlocked Gate
+    //    so adjacent Fence posts NEVER seal a Gate shut on the A* grid!
+    for (const b of this.buildings) {
+      if (!b.alive || !b.isGate || b.gateLocked) continue;
+      const rot = b.rotationY || 0;
+      const nx = Math.sin(rot);
+      const nz = Math.cos(rot);
+      const tx = Math.cos(rot);
+      const tz = -Math.sin(rot);
+      const gIdx = this.navGates.length;
+      this.navGates.push({ id: b.id, x: b.x, z: b.z, nx, nz, faction: b.faction, span: b.gateSpan || 1 });
+
+      const gateCode = b.faction === 'ENEMY' ? 3 : 2;
+      const clearHalfWidth = (b.gateSpan || 1) >= 1.8 ? 1.45 : 0.85;
+      const rCells = Math.ceil((clearHalfWidth + 2.1) / cell);
+      const [cx, cz] = this.worldToNav(b.x, b.z);
+
       for (let dz = -rCells; dz <= rCells; dz++) {
         const gz = cz + dz;
         if (gz < 0 || gz >= N) continue;
+        const wz = -half + (gz + 0.5) * cell;
+        if (this.terrain.getHeight(-half + (cx + 0.5) * cell, wz) <= waterY) continue;
+        const row = gz * N;
         for (let dx = -rCells; dx <= rCells; dx++) {
           const gx = cx + dx;
           if (gx < 0 || gx >= N) continue;
-          const wp = this.navToWorld(gx, gz);
-          if (Math.hypot(wp.x - obs.x, wp.z - obs.z) <= rad) {
-            grid[gz * N + gx] = 1;
+          const wx = -half + (gx + 0.5) * cell;
+          if (this.terrain.getHeight(wx, wz) <= waterY) continue;
+          const relX = wx - b.x;
+          const relZ = wz - b.z;
+          const alongFence = Math.abs(relX * tx + relZ * tz);
+          const throughGate = Math.abs(relX * nx + relZ * nz);
+          if (alongFence <= clearHalfWidth && throughGate <= 2.15) {
+            // Make sure we don't carve through a solid non-wall building parked right behind a gate
+            let blockedByNonWall = false;
+            for (const ob of this.buildings) {
+              if (!ob.alive || ob.type?.isWall) continue;
+              if (Math.hypot(wx - ob.x, wz - ob.z) <= ob.radius + 0.55) {
+                blockedByNonWall = true;
+                break;
+              }
+            }
+            if (!blockedByNonWall) {
+              grid[row + gx] = gateCode;
+              gateCells[row + gx] = gIdx;
+            }
           }
         }
       }
     }
+
     this.navVersion++;
   }
 
-  hasClearPath(x1, z1, x2, z2, ignoreBldgId = null) {
+  hasClearPath(x1, z1, x2, z2, ignoreBldgId = null, faction = 'PLAYER') {
     const dx = x2 - x1;
     const dz = z2 - z1;
     const len = Math.hypot(dx, dz);
-    if (len < 1.2) return true;
+    if (len < 0.85) return true;
     const invLen2 = 1 / (len * len);
+
     for (const b of this.buildings) {
       if (!b.alive || b.id === ignoreBldgId) continue;
-      if (b.isGate && !b.gateLocked) continue;
+      if (b.isGate && !b.gateLocked && b.faction === faction) continue;
+
+      if (b.isGate && (b.gateSpan || 1) > 1.1) {
+        // Locked or enemy wide gate blocks across its full capsule span
+        const halfSeg = ((b.gateSpan || 1) - 1) * 1.09;
+        const tx = Math.cos(b.rotationY || 0);
+        const tz = -Math.sin(b.rotationY || 0);
+        for (const s of [-halfSeg, 0, halfSeg]) {
+          const bx = b.x + tx * s;
+          const bz = b.z + tz * s;
+          const t = Math.max(0, Math.min(1, ((bx - x1) * dx + (bz - z1) * dz) * invLen2));
+          if (Math.hypot(bx - (x1 + dx * t), bz - (z1 + dz * t)) < b.radius + 0.52) return false;
+        }
+        continue;
+      }
+
       const t = Math.max(0, Math.min(1, ((b.x - x1) * dx + (b.z - z1) * dz) * invLen2));
       const px = x1 + dx * t;
       const pz = z1 + dz * t;
-      if (Math.hypot(b.x - px, b.z - pz) < b.radius + 0.75) {
+      const pad = b.type?.isWall ? 0.44 : 0.72;
+      if (Math.hypot(b.x - px, b.z - pz) < b.radius + pad) {
         return false;
       }
     }
@@ -3192,43 +3907,66 @@ export class GameWorld {
       const t = Math.max(0, Math.min(1, ((obs.x - x1) * dx + (obs.z - z1) * dz) * invLen2));
       const px = x1 + dx * t;
       const pz = z1 + dz * t;
-      if (Math.hypot(obs.x - px, obs.z - pz) < obs.radius + 0.75) {
+      if (Math.hypot(obs.x - px, obs.z - pz) < obs.radius + 0.72) {
         return false;
       }
     }
     return true;
   }
 
-  findPath(sx, sz, gx, gz, ignoreBldgId = null) {
-    if (this.hasClearPath(sx, sz, gx, gz, ignoreBldgId)) {
+  findPath(sx, sz, gx, gz, ignoreBldgId = null, faction = 'PLAYER') {
+    if (this.hasClearPath(sx, sz, gx, gz, ignoreBldgId, faction)) {
       return [{ x: gx, z: gz }];
     }
     const N = this.navSize;
     const grid = this.navGrid;
+    const gateCells = this.navGateCell;
+    const waterY = this.mapConfig.waterLevel + 0.05;
     let [sxC, szC] = this.worldToNav(sx, sz);
     let [gxC, gzC] = this.worldToNav(gx, gz);
 
+    const myGateCode = faction === 'ENEMY' ? 3 : 2;
     const ignoreBldg = ignoreBldgId ? this.buildings.find((b) => b.alive && b.id === ignoreBldgId) : null;
+
     const isBlocked = (cx, cz) => {
       if (cx < 0 || cz < 0 || cx >= N || cz >= N) return true;
-      if (grid[cz * N + cx] === 0) return false;
+      const code = grid[cz * N + cx];
+      if (code === 0 || code === myGateCode) return false;
       if (ignoreBldg) {
         const wp = this.navToWorld(cx, cz);
-        if (Math.hypot(wp.x - ignoreBldg.x, wp.z - ignoreBldg.z) <= ignoreBldg.radius + 1.2) return false;
+        if (
+          this.terrain.getHeight(wp.x, wp.z) > waterY &&
+          Math.hypot(wp.x - ignoreBldg.x, wp.z - ignoreBldg.z) <= ignoreBldg.radius + 1.3
+        ) {
+          return false;
+        }
       }
       return true;
     };
 
-    // Snap blocked start/goal to nearest open neighbor ring so units inside a doorway or aiming at a building always route cleanly!
+    // Snap blocked start/goal to the closest open neighbor by true Euclidean distance (up to 16m radius!)
     const snapOpen = (cx, cz) => {
       if (!isBlocked(cx, cz)) return [cx, cz];
-      for (let r = 1; r <= 5; r++) {
+      let bestX = cx;
+      let bestZ = cz;
+      let bestD2 = Infinity;
+      for (let r = 1; r <= 16; r++) {
         for (let dz = -r; dz <= r; dz++) {
           for (let dx = -r; dx <= r; dx++) {
             if (Math.abs(dx) !== r && Math.abs(dz) !== r) continue;
-            if (!isBlocked(cx + dx, cz + dz)) return [cx + dx, cz + dz];
+            const nx = cx + dx;
+            const nz = cz + dz;
+            if (!isBlocked(nx, nz)) {
+              const d2 = dx * dx + dz * dz;
+              if (d2 < bestD2) {
+                bestD2 = d2;
+                bestX = nx;
+                bestZ = nz;
+              }
+            }
           }
         }
+        if (bestD2 < Infinity) return [bestX, bestZ];
       }
       return [cx, cz];
     };
@@ -3239,39 +3977,83 @@ export class GameWorld {
     const goalIdx = gzC * N + gxC;
     if (startIdx === goalIdx) return [{ x: gx, z: gz }];
 
-    const gScore = new Float32Array(N * N).fill(1e9);
-    const parent = new Int32Array(N * N).fill(-1);
-    const closed = new Uint8Array(N * N);
-    const open = [startIdx];
-    const fScore = new Float32Array(N * N).fill(1e9);
+    // Zero-allocation Binary Min-Heap A* across the entire 160x160 map!
+    this._aRunId = (this._aRunId + 1) & 0x3fffffff || 1;
+    const openMark = this._aRunId * 2;
+    const closedMark = openMark + 1;
+    const gScore = this._aG;
+    const fScore = this._aF;
+    const parent = this._aParent;
+    const stamp = this._aStamp;
+    const heap = this._aHeap;
+    let heapLen = 0;
+
+    const heapPush = (idx) => {
+      let i = heapLen++;
+      heap[i] = idx;
+      const f = fScore[idx];
+      while (i > 0) {
+        const p = (i - 1) >> 1;
+        if (fScore[heap[p]] <= f) break;
+        heap[i] = heap[p];
+        heap[p] = idx;
+        i = p;
+      }
+    };
+
+    const heapPop = () => {
+      const top = heap[0];
+      const last = heap[--heapLen];
+      if (heapLen > 0) {
+        heap[0] = last;
+        const f = fScore[last];
+        let i = 0;
+        while (true) {
+          const l = (i << 1) + 1;
+          const r = l + 1;
+          let s = i;
+          let sf = f;
+          if (l < heapLen && fScore[heap[l]] < sf) {
+            s = l;
+            sf = fScore[heap[l]];
+          }
+          if (r < heapLen && fScore[heap[r]] < sf) {
+            s = r;
+          }
+          if (s === i) break;
+          heap[i] = heap[s];
+          heap[s] = last;
+          i = s;
+        }
+      }
+      return top;
+    };
+
     gScore[startIdx] = 0;
     fScore[startIdx] = Math.hypot(gxC - sxC, gzC - szC);
+    parent[startIdx] = -1;
+    stamp[startIdx] = openMark;
+    heapPush(startIdx);
 
     const dirs = [
       [1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1],
-      [1, 1, 1.414], [-1, 1, 1.414], [1, -1, 1.414], [-1, -1, 1.414],
+      [1, 1, 1.4142], [-1, 1, 1.4142], [1, -1, 1.4142], [-1, -1, 1.4142],
     ];
 
     let expanded = 0;
     let bestIdx = startIdx;
     let bestH = fScore[startIdx];
+    let reachedGoal = false;
 
-    while (open.length > 0 && expanded < 520) {
-      // Pop lowest fScore
-      let lowI = 0;
-      for (let i = 1; i < open.length; i++) {
-        if (fScore[open[i]] < fScore[open[lowI]]) lowI = i;
-      }
-      const cur = open[lowI];
-      open[lowI] = open[open.length - 1];
-      open.pop();
-
+    while (heapLen > 0 && expanded < 18000) {
+      const cur = heapPop();
+      if (stamp[cur] === closedMark) continue;
       if (cur === goalIdx) {
         bestIdx = cur;
+        reachedGoal = true;
         break;
       }
-      if (closed[cur]) continue;
-      closed[cur] = 1;
+      stamp[cur] = closedMark;
       expanded++;
 
       const cx = cur % N;
@@ -3282,48 +4064,93 @@ export class GameWorld {
         bestIdx = cur;
       }
 
+      const curG = gScore[cur];
       for (let d = 0; d < 8; d++) {
-        const nx = cx + dirs[d][0];
-        const nz = cz + dirs[d][1];
+        const dx = dirs[d][0];
+        const dz = dirs[d][1];
+        const nx = cx + dx;
+        const nz = cz + dz;
         if (isBlocked(nx, nz)) continue;
-        // Prevent diagonal corner clipping through solid building corners
-        if (d >= 4 && (isBlocked(cx + dirs[d][0], cz) || isBlocked(cx, cz + dirs[d][1]))) continue;
+        // Prevent diagonal corner-cutting across solid wall/building corners
+        if (d >= 4 && (isBlocked(cx + dx, cz) || isBlocked(cx, cz + dz))) continue;
         const nIdx = nz * N + nx;
-        if (closed[nIdx]) continue;
-        const ng = gScore[cur] + dirs[d][2];
-        if (ng < gScore[nIdx]) {
+        const st = stamp[nIdx];
+        if (st === closedMark) continue;
+        const ng = curG + dirs[d][2];
+        if (st !== openMark || ng < gScore[nIdx]) {
           gScore[nIdx] = ng;
           parent[nIdx] = cur;
-          fScore[nIdx] = ng + Math.hypot(gxC - nx, gzC - nz);
-          open.push(nIdx);
+          fScore[nIdx] = ng + Math.hypot(gxC - nx, gzC - nz) * 1.02;
+          stamp[nIdx] = openMark;
+          heapPush(nIdx);
         }
       }
     }
 
-    // Reconstruct path & smooth waypoints!
-    const raw = [];
+    // Reconstruct cell chain from start -> bestIdx
+    const cells = [];
     let cur = bestIdx;
     while (cur !== -1 && cur !== startIdx) {
-      raw.push(this.navToWorld(cur % N, (cur / N) | 0));
+      cells.push(cur);
       cur = parent[cur];
     }
-    raw.reverse();
-    raw.push({ x: gx, z: gz });
+    cells.reverse();
 
-    // Prune redundant collinear/LOS waypoints so units walk smooth diagonals around buildings!
+    // Build raw waypoints & pin centered Gate entry/center/exit threshold points so units march cleanly through Gates!
+    const raw = [];
+    let activeGate = -1;
+    for (let k = 0; k < cells.length; k++) {
+      const cIdx = cells[k];
+      const gId = gateCells[cIdx];
+      const wp = this.navToWorld(cIdx % N, (cIdx / N) | 0);
+      if (gId >= 0 && gId !== activeGate) {
+        activeGate = gId;
+        const gate = this.navGates[gId];
+        if (gate) {
+          const prev = raw.length > 0 ? raw[raw.length - 1] : { x: sx, z: sz };
+          const side = (prev.x - gate.x) * gate.nx + (prev.z - gate.z) * gate.nz >= 0 ? 1 : -1;
+          const offset = 1.65;
+          raw.push({ x: gate.x + gate.nx * side * offset, z: gate.z + gate.nz * side * offset, pinned: true });
+          raw.push({ x: gate.x, z: gate.z, pinned: true });
+          raw.push({ x: gate.x - gate.nx * side * offset, z: gate.z - gate.nz * side * offset, pinned: true });
+          continue;
+        }
+      } else if (gId < 0) {
+        activeGate = -1;
+      }
+      raw.push(wp);
+    }
+
+    // Only append exact click target if goal was actually reached (or unobstructed from best reachable point),
+    // preventing units from pushing endlessly into locked walls!
+    const tail = raw.length > 0 ? raw[raw.length - 1] : { x: sx, z: sz };
+    if (reachedGoal || this.hasClearPath(tail.x, tail.z, gx, gz, ignoreBldgId, faction)) {
+      raw.push({ x: gx, z: gz, pinned: true });
+    } else if (raw.length === 0) {
+      return [];
+    }
+
+    // Smooth collinear/LOS spans while preserving pinned Gate doorway alignment points!
     const smooth = [];
     let anchorX = sx;
     let anchorZ = sz;
     let i = 0;
     while (i < raw.length) {
+      let nextPinned = raw.length - 1;
+      for (let p = i; p < raw.length; p++) {
+        if (raw[p].pinned) {
+          nextPinned = p;
+          break;
+        }
+      }
       let furthest = i;
-      for (let j = raw.length - 1; j > i; j--) {
-        if (this.hasClearPath(anchorX, anchorZ, raw[j].x, raw[j].z, ignoreBldgId)) {
+      for (let j = nextPinned; j > i; j--) {
+        if (this.hasClearPath(anchorX, anchorZ, raw[j].x, raw[j].z, ignoreBldgId, faction)) {
           furthest = j;
           break;
         }
       }
-      smooth.push(raw[furthest]);
+      smooth.push({ x: raw[furthest].x, z: raw[furthest].z, pinned: !!raw[furthest].pinned });
       anchorX = raw[furthest].x;
       anchorZ = raw[furthest].z;
       i = furthest + 1;
@@ -3339,48 +4166,99 @@ export class GameWorld {
       return false;
     }
 
-    // Track stuck detection so workers never stall on a corner!
+    // Fast stuck detection & corner-escape recovery so Can Collectors never stall!
     u.stuckCheckClock = (u.stuckCheckClock || 0) + dt;
-    if (u.stuckCheckClock >= 0.45) {
+    if (u.stuckCheckClock >= 0.35) {
       const moved = Math.hypot(u.x - (u.lastCheckX ?? u.x), u.z - (u.lastCheckZ ?? u.z));
       u.lastCheckX = u.x;
       u.lastCheckZ = u.z;
       u.stuckCheckClock = 0;
-      if (moved < 0.35) {
-        u.stuckTimer = (u.stuckTimer || 0) + 0.45;
+      if (moved < 0.28) {
+        u.stuckTimer = (u.stuckTimer || 0) + 0.35;
       } else {
         u.stuckTimer = 0;
       }
     }
 
-    // Recompute A* path cleanly whenever target changes, buildings change, or unit gets blocked
-    const key = `${Math.round(tx)},${Math.round(tz)},${targetBldgId || ''}`;
+    // Recompute A* path cleanly whenever target changes, buildings/gates change, or unit slows against an obstacle
+    const key = `${Math.round(tx * 2)},${Math.round(tz * 2)},${targetBldgId || ''}`;
+    const isStuck = (u.stuckTimer || 0) >= 0.65;
     const needsPath =
       !u.path ||
-      u.path.length === 0 ||
       u.pathKey !== key ||
       u.pathNavVer !== this.navVersion ||
-      (u.stuckTimer || 0) >= 0.85;
+      isStuck;
 
     if (needsPath) {
-      u.path = this.findPath(u.x, u.z, tx, tz, targetBldgId);
+      if (isStuck) {
+        u.avoidDir = -(u.avoidDir || 1);
+        // Nudge toward the nearest open nav cell center if wedged in a tight corner
+        const [cx, cz] = this.worldToNav(u.x, u.z);
+        const myGateCode = u.faction === 'ENEMY' ? 3 : 2;
+        if (this.navGrid[cz * this.navSize + cx] !== 0 && this.navGrid[cz * this.navSize + cx] !== myGateCode) {
+          for (let r = 1; r <= 3; r++) {
+            let escaped = false;
+            for (let dz = -r; dz <= r && !escaped; dz++) {
+              for (let dx = -r; dx <= r && !escaped; dx++) {
+                const gx = cx + dx;
+                const gz = cz + dz;
+                if (gx < 0 || gz < 0 || gx >= this.navSize || gz >= this.navSize) continue;
+                const c = this.navGrid[gz * this.navSize + gx];
+                if (c === 0 || c === myGateCode) {
+                  const openPt = this.navToWorld(gx, gz);
+                  u.x += (openPt.x - u.x) * 0.35;
+                  u.z += (openPt.z - u.z) * 0.35;
+                  escaped = true;
+                }
+              }
+            }
+            if (escaped) break;
+          }
+        }
+        u.stuckTimer = 0.15;
+      }
+      u.path = this.findPath(u.x, u.z, tx, tz, targetBldgId, u.faction);
       u.pathKey = key;
       u.pathNavVer = this.navVersion;
-      if ((u.stuckTimer || 0) >= 0.85) u.stuckTimer = 0.2;
     }
 
-    // Advance along smoothed waypoints
-    while (u.path.length > 1 && Math.hypot(u.path[0].x - u.x, u.path[0].z - u.z) < 1.35) {
-      u.path.shift();
+    if (!u.path || u.path.length === 0) {
+      return false;
     }
-    const wp = u.path[0] || { x: tx, z: tz };
+
+    // Advance along waypoints (tighter capture radius on pinned Gate thresholds so units stay centered in doorways!)
+    while (u.path.length > 1) {
+      const captureR = u.path[0].pinned ? 0.72 : 1.05;
+      if (Math.hypot(u.path[0].x - u.x, u.path[0].z - u.z) < captureR) {
+        u.path.shift();
+      } else {
+        break;
+      }
+    }
+    const wp = u.path[0];
     const dx = wp.x - u.x;
     const dz = wp.z - u.z;
     const dist = Math.hypot(dx, dz);
-    if (dist <= 0.05) return true;
+    if (dist <= 0.05) {
+      if (u.path.length <= 1) return false;
+      u.path.shift();
+      return true;
+    }
 
+    let wifiMult = 1.0;
+    if (u.faction === 'PLAYER') {
+      for (const h of this.units) {
+        if (!h.alive || h.faction !== 'PLAYER' || !h.type.isHero) continue;
+        const wlvl = h.spellLevels?.gigabit_wifi || 0;
+        if (wlvl > 0 && Math.hypot(h.x - u.x, h.z - u.z) <= 13.5) {
+          wifiMult += HERO_SPELLS.gigabit_wifi?.speedBonus?.[wlvl - 1] || 0;
+          break;
+        }
+      }
+    }
     const wd40Mult = 1 + this.getUpgradeLevel(u.faction, 'greased_wheels') * 0.15;
-    const speed = u.type.moveSpeed * wd40Mult * (u.hasteTimer > 0 ? 1.35 : 1.0);
+    const baseSpd = u.type.moveSpeed + (u.passiveBonusSpeed || 0);
+    const speed = baseSpd * wd40Mult * wifiMult * (u.hasteTimer > 0 ? 1.35 : 1.0);
     const step = Math.min(dist, speed * dt);
     const nx = u.x + (dx / dist) * step;
     const nz = u.z + (dz / dist) * step;
@@ -3423,12 +4301,18 @@ export class GameWorld {
       }
     }
 
-    // Solid building & Fence collision with committed smooth corner sliding (friendly units pass right through unlocked Gates!)
+    // Solid building, Fence, Gate & Landmark collision with Corner-Bisector Escape
+    // (prevents 2 perpendicular walls in a 90° corner from sliding a unit back into each other!)
+    let hitCount = 0;
+    let sumNx = 0;
+    let sumNz = 0;
+
     for (const b of this.buildings) {
       if (!b.alive) continue;
       if (b.isGate && !b.gateLocked && u.faction === b.faction) continue;
-      const dx = u.x - b.x;
-      const dz = u.z - b.z;
+      const cp = this.getBuildingClosestPoint(u.x, u.z, b);
+      const dx = u.x - cp.x;
+      const dz = u.z - cp.z;
       const d = Math.hypot(dx, dz);
       const minD = u.radius + b.radius;
       if (d > 0.001 && d < minD) {
@@ -3437,26 +4321,12 @@ export class GameWorld {
         const push = minD - d;
         u.x += nx * push;
         u.z += nz * push;
-
-        const wp = u.path && u.path.length > 0 ? u.path[0] : null;
-        if (wp || (u.order && (u.order.x !== undefined || u.order.target))) {
-          const gx = wp ? wp.x : u.order.target ? u.order.target.x : u.order.x;
-          const gz = wp ? wp.z : u.order.target ? u.order.target.z : u.order.z;
-          const tx = -nz;
-          const tz = nx;
-          const dot = (gx - u.x) * tx + (gz - u.z) * tz;
-          if (Math.abs(dot) > 0.15) {
-            u.avoidDir = dot >= 0 ? 1 : -1;
-          } else if (!u.avoidDir) {
-            u.avoidDir = 1;
-          }
-          const slide = u.type.moveSpeed * 0.9 * dt;
-          u.x += tx * u.avoidDir * slide;
-          u.z += tz * u.avoidDir * slide;
-        }
+        sumNx += nx;
+        sumNz += nz;
+        hitCount++;
       }
     }
-    // Solid city landmark building collision
+
     for (const obs of this.terrain.obstacles || []) {
       const dx = u.x - obs.x;
       const dz = u.z - obs.z;
@@ -3468,6 +4338,39 @@ export class GameWorld {
         const push = minD - d;
         u.x += nx * push;
         u.z += nz * push;
+        sumNx += nx;
+        sumNz += nz;
+        hitCount++;
+      }
+    }
+
+    if (hitCount > 0) {
+      const nMag = Math.hypot(sumNx, sumNz);
+      if (nMag > 0.001) {
+        const bnx = sumNx / nMag;
+        const bnz = sumNz / nMag;
+        // If touching 2+ walls simultaneously (an interior corner!), push gently out along the 45° corner bisector
+        if (hitCount >= 2) {
+          const escape = u.type.moveSpeed * 0.55 * dt;
+          u.x += bnx * escape;
+          u.z += bnz * escape;
+        }
+        const wp = u.path && u.path.length > 0 ? u.path[0] : null;
+        if (wp || (u.order && (u.order.x !== undefined || u.order.target))) {
+          const gx = wp ? wp.x : u.order.target ? u.order.target.x : u.order.x;
+          const gz = wp ? wp.z : u.order.target ? u.order.target.z : u.order.z;
+          const tx = -bnz;
+          const tz = bnx;
+          const dot = (gx - u.x) * tx + (gz - u.z) * tz;
+          if (Math.abs(dot) > 0.15) {
+            u.avoidDir = dot >= 0 ? 1 : -1;
+          } else if (!u.avoidDir) {
+            u.avoidDir = 1;
+          }
+          const slide = u.type.moveSpeed * 0.85 * dt;
+          u.x += tx * u.avoidDir * slide;
+          u.z += tz * u.avoidDir * slide;
+        }
       }
     }
   }
@@ -3561,7 +4464,168 @@ export class GameWorld {
     }
   }
 
+  updateSpecials(dt) {
+    for (let i = this.activeSpecials.length - 1; i >= 0; i--) {
+      const s = this.activeSpecials[i];
+      s.age += dt;
+      const t = Math.min(1, s.age / s.duration);
+
+      if (s.kind === 'airplaneCrash') {
+        const px = THREE.MathUtils.lerp(s.sx, s.tx, t);
+        const py = THREE.MathUtils.lerp(s.sy, s.ty + 0.5, t * t * 0.35 + t * 0.65);
+        const pz = THREE.MathUtils.lerp(s.sz, s.tz, t);
+        s.mesh.position.set(px, py, pz);
+        s.mesh.lookAt(s.tx, s.ty + 0.2, s.tz);
+        s.mesh.rotateZ(Math.sin(s.age * 16) * 0.18);
+        if (s.mesh.userData.prop) s.mesh.userData.prop.rotation.z += dt * 45;
+        if (Math.random() < dt * 55) {
+          this.physics.emitSmoke(px, py, pz, 2, { color: 0x383430, colorEnd: 0x121212, speed: 2.5, life: 0.9, scale: 1.35 });
+          this.physics.emitSparks(px, py, pz, 3, { color: 0xffb703, colorEnd: 0xdc2626, speed: 5.5, life: 0.45, scale: 1.0 });
+        }
+        if (t >= 1) {
+          this.group.remove(s.mesh);
+          // Spawn burning airplane fuselage & wing wreckage!
+          const debrisCols = [0xe2e8f0, 0x1d4ed8, 0xef4444, 0x334155];
+          for (let k = 0; k < 14; k++) {
+            this.physics.spawnDebris(
+              s.tx + (Math.random() - 0.5) * 2.4,
+              s.ty + 1.4,
+              s.tz + (Math.random() - 0.5) * 2.4,
+              debrisCols[k % debrisCols.length],
+              { shape: k % 2 === 0 ? 'box' : 'chunk', scale: 0.55 + Math.random() * 0.45, speed: 14, life: 2.8 }
+            );
+          }
+          this.triggerC4Blast(s.tx, s.tz, s.radius, s.damage, 1.6, s.stun, s.hero, s.bannerText, 0xf97316);
+          this.activeSpecials.splice(i, 1);
+        }
+      } else if (s.kind === 'toiletFlood') {
+        // Shaking overflowing toilet + surging water geyser + tidal wash waves!
+        const rumble = (1 - t * 0.5) * 0.12;
+        s.mesh.position.set(s.tx + (Math.random() - 0.5) * rumble, s.ty, s.tz + (Math.random() - 0.5) * rumble);
+        const geyser = s.mesh.userData.geyser;
+        if (geyser) {
+          const gScale = Math.sin(t * Math.PI) * 1.25 + 0.25;
+          geyser.scale.set(1 + Math.sin(s.age * 18) * 0.18, gScale, 1 + Math.cos(s.age * 18) * 0.18);
+          geyser.position.y = 1.1 + gScale * 1.9;
+        }
+        if (Math.random() < dt * 50) {
+          this.physics.emitSparks(s.tx, s.ty + 2.8, s.tz, 4, {
+            color: 0x7dd3fc,
+            colorEnd: 0xe0f2fe,
+            speed: 10.5,
+            upBias: 7.5,
+            bounce: 0.35,
+            life: 0.7,
+            scale: 1.05,
+          });
+        }
+        s.waveTick += dt;
+        if (s.waveTick >= 0.32) {
+          s.waveTick = 0;
+          this.spawnRingVFX(s.tx, s.tz, s.radius, 0x38bdf8, 0.55);
+        }
+        // Continuously wash every enemy inside the tidal radius violently outward!
+        for (const u of this.units) {
+          if (!u.alive || (s.hero && u.faction === s.hero.faction)) continue;
+          const dx = u.x - s.tx;
+          const dz = u.z - s.tz;
+          const d = Math.hypot(dx, dz);
+          if (d <= s.radius + 1.2) {
+            const ang = d > 0.05 ? Math.atan2(dz, dx) : Math.random() * Math.PI * 2;
+            const pushSpd = 17.5 * (1 - t * 0.35);
+            u.kbVx = Math.cos(ang) * pushSpd;
+            u.kbVz = Math.sin(ang) * pushSpd;
+            if ((u.kbHeight || 0) < 0.25) u.kbVy = 4.2;
+          }
+        }
+        if (t >= 1) {
+          this.group.remove(s.mesh);
+          this.activeSpecials.splice(i, 1);
+        }
+      } else if (s.kind === 'burritoBomb') {
+        if (s.age < s.flightDur) {
+          const ft = s.age / s.flightDur;
+          const px = THREE.MathUtils.lerp(s.sx, s.tx, ft);
+          const pz = THREE.MathUtils.lerp(s.sz, s.tz, ft);
+          const py = THREE.MathUtils.lerp(s.sy, s.ty + 0.52, ft) + Math.sin(ft * Math.PI) * 6.2;
+          s.mesh.position.set(px, py, pz);
+          s.mesh.rotation.x += dt * 11;
+          s.mesh.rotation.y += dt * 7;
+        } else {
+          // Armed on pavement: rapid C4 countdown beeps & swelling glow!
+          const armT = (s.age - s.flightDur) / (s.duration - s.flightDur);
+          const swell = 1.25 + Math.sin(armT * Math.PI * 10) * 0.16 + armT * 0.32;
+          s.mesh.position.set(s.tx, s.ty + 0.5, s.tz);
+          s.mesh.rotation.set(0, s.mesh.rotation.y, 0);
+          s.mesh.scale.setScalar(swell);
+          const nextBeep = Math.floor(armT * 4) + 1;
+          if (nextBeep > s.beeps && nextBeep <= 4) {
+            s.beeps = nextBeep;
+            sound.burritoBeep(nextBeep === 4);
+            this.spawnRingVFX(s.tx, s.tz, 2.6, 0xef4444, 0.22);
+          }
+        }
+        if (t >= 1) {
+          this.group.remove(s.mesh);
+          sound.tacoBellBong();
+          const burritoCols = [0xe2e8f0, 0xef4444, 0xfacc15, 0x84cc16];
+          for (let k = 0; k < 14; k++) {
+            this.physics.spawnDebris(
+              s.tx + (Math.random() - 0.5) * 1.8,
+              s.ty + 1.1,
+              s.tz + (Math.random() - 0.5) * 1.8,
+              burritoCols[k % burritoCols.length],
+              { shape: k % 3 === 0 ? 'paper' : 'chunk', scale: 0.52 + Math.random() * 0.35, speed: 13.5, life: 2.4 }
+            );
+          }
+          this.triggerC4Blast(s.tx, s.tz, s.radius, s.damage, 1.35, s.stun, s.hero, s.bannerText, 0xf97316);
+          this.activeSpecials.splice(i, 1);
+        }
+      } else if (s.kind === 'hackBolts') {
+        s.mat.opacity = (1 - t) * (0.55 + Math.abs(Math.sin(s.age * 42)) * 0.45);
+        if (t >= 1) {
+          this.group.remove(s.mesh);
+          this.activeSpecials.splice(i, 1);
+        }
+      } else if (s.kind === 'kickflipShockwave') {
+        const h = s.hero;
+        if (h && h.alive) {
+          h.x = THREE.MathUtils.lerp(s.sx, s.tx, t);
+          h.z = THREE.MathUtils.lerp(s.sz, s.tz, t);
+          h.y = this.terrain.getHeight(h.x, h.z);
+          h.kbHeight = Math.sin(t * Math.PI) * 5.2;
+          h.mesh.position.set(h.x, h.y + h.kbHeight, h.z);
+          if (h.mesh.userData.boardGroup) {
+            h.mesh.userData.boardGroup.rotation.z = t * Math.PI * 6; // triple 1080 mid-air kickflip!
+            h.mesh.userData.boardGroup.rotation.x = Math.sin(t * Math.PI * 2) * 0.35;
+          }
+        }
+        if (t >= 1) {
+          if (h && h.alive) {
+            h.kbHeight = 0;
+            h.kbVy = 0;
+            if (h.mesh.userData.boardGroup) {
+              h.mesh.userData.boardGroup.rotation.set(0, 0, 0);
+            }
+          }
+          for (let k = 0; k < 10; k++) {
+            this.physics.spawnDebris(
+              s.tx + (Math.random() - 0.5) * 2.2,
+              s.ty + 0.8,
+              s.tz + (Math.random() - 0.5) * 2.2,
+              0x475569,
+              { shape: 'chunk', scale: 0.48 + Math.random() * 0.3, speed: 11.5, life: 2.0 }
+            );
+          }
+          this.triggerC4Blast(s.tx, s.tz, s.radius, s.damage, 1.25, s.stun, s.hero, s.bannerText, 0xf97316);
+          this.activeSpecials.splice(i, 1);
+        }
+      }
+    }
+  }
+
   updateVFX(dt) {
+    this.updateSpecials(dt);
     for (let i = this.vfx.length - 1; i >= 0; i--) {
       const v = this.vfx[i];
       v.age += dt;

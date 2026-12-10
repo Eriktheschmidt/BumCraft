@@ -7,6 +7,7 @@ class SoundEngine {
     this.lobbyMusicMuted = false;
     this.lobbyMusicTimer = null;
     this.lobbyStep = 0;
+    this.lobbyMood = 'normal'; // 'easy' | 'normal' | 'hard'
     this.voiceEnabled = true;
     this.lastHitTime = 0;
     this.lastVoiceTime = 0;
@@ -84,16 +85,40 @@ class SoundEngine {
 
     if (typeId === 'hustler') {
       const lines = {
-        ready: ['Hey buddy, can you spare a quarter? Can Collector ready!', 'Got any spare change? These alley cans are straight bussin!'],
-        select: ['Yo boss, you got a quarter for the bus?', 'Spare some change? Just trying to get a tallboy and some cans.', 'These dumpster cans are bussin, for real for real!', 'Hey man, got fifty cents? What are we building?'],
-        move: ['Say less, pushing the bag over there!', 'Heading down the alley, got a quarter?', 'Off to the dumpster, watch for broken glass!'],
-        build: ['Building a cardboard condo, let me cook!', 'Just need a couple quarters and some tape, hammering now!', 'This spot is gonna be bussin!'],
-        attack: ['Hey! Give me your spare change!', 'Bro is cooked! Watch the can bag!'],
-        death: ['AAAAAH! MY SPARE CHANGE!', 'NOOO! MY CANS! I ONLY NEEDED A QUARTER!', 'AAAAAH! NOT MY CARDBOARD BOX!'],
+        ready: [
+          'Heh-heh! Shiny cans! Where are the cans?! Got any copper wire?!',
+          'I heard a helicopter! No wait, that is just a dumpster! Let us go!',
+        ],
+        select: [
+          'Hey! Hey man! You got a lighter? Or fifty cents? Or a shopping cart?',
+          'Shhh! The pigeons are watching my traffic cone! What do you need?!',
+          'Cans, cans, cans! Five cents each! Do not touch my bag!',
+          'I have not slept since Tuesday! Point me at the aluminum!',
+        ],
+        move: [
+          'Yep yep yep, going right now, moving fast, nobody follow me!',
+          'Gotta hustle, gotta hustle, I think I saw a nickel over there!',
+          'Running! Watch out for the sewer grates, they talk to me!',
+        ],
+        build: [
+          'Tape it down! Nail it! Nobody is getting into this fortress!',
+          'Hammering fast! Building it real quick before the street sweeper comes!',
+          'Yeah yeah, cardboard, plywood, zip-ties—she is gonna hold!',
+        ],
+        attack: [
+          'HEY! GET YOUR HANDS OFF MY COPPER WIRE!',
+          'BACK OFF! THAT DUMPSTER IS MINE! AAAAAH!',
+        ],
+        death: [
+          'AAAAAH! MY TRAFFIC CONE! MY SHINY CANS!',
+          'NOOO! THEY GOT MY BAG! MY FIVE CENTS!',
+          'THE PIGEONS WARNED ME! AAAAAH!',
+        ],
       };
+      const jitterPitch = (Math.random() - 0.5) * 0.16;
       this.speak(this.pickLine(lines[context] || lines.select), {
-        pitch: context === 'death' ? 1.24 : 1.12,
-        rate: context === 'death' ? 1.15 : 1.08,
+        pitch: context === 'death' ? 1.48 : 1.32 + jitterPitch,
+        rate: context === 'death' ? 1.38 : 1.3 + Math.random() * 0.12,
         voiceSlot: 0,
         force: context === 'ready' || context === 'death',
       });
@@ -602,6 +627,43 @@ class SoundEngine {
     this.tone(660, 1320, 0.4, 'sine', 0.06, 0.14);
   }
 
+  planeDive() {
+    // Screaming Doppler aircraft engine dive whine!
+    this.tone(680, 145, 0.85, 'sawtooth', 0.1, 0);
+    this.tone(340, 82, 0.85, 'triangle', 0.09, 0.03);
+    this.noiseBurst(0.75, 920, 0.7, 0.07, 0);
+  }
+
+  c4Explosion() {
+    // Colossal C4 sub-bass concussion + crackling fireball roar!
+    this.tone(135, 24, 0.95, 'sawtooth', 0.18, 0);
+    this.tone(78, 18, 1.05, 'triangle', 0.2, 0.02);
+    this.noiseBurst(0.42, 320, 0.65, 0.19, 0);
+    this.noiseBurst(0.85, 680, 0.85, 0.15, 0.08);
+    this.noiseBurst(0.65, 1400, 1.1, 0.09, 0.16);
+  }
+
+  burritoBeep(high = false) {
+    const f = high ? 1480 : 1040;
+    this.tone(f, f, high ? 0.14 : 0.08, 'square', 0.08, 0);
+  }
+
+  toiletFlood() {
+    // Violently gurgling plumbing eruption + rushing tidal wave splash!
+    this.tone(180, 65, 0.48, 'sawtooth', 0.11, 0);
+    this.noiseBurst(1.15, 540, 0.9, 0.14, 0.04);
+    this.noiseBurst(0.95, 1350, 0.7, 0.11, 0.18);
+    this.tone(240, 420, 0.45, 'sine', 0.08, 0.12);
+  }
+
+  cyberZap() {
+    // High-voltage Mainframe Electro-Hack crackling lightning chorus!
+    this.tone(1320, 220, 0.22, 'sawtooth', 0.11, 0);
+    this.tone(880, 1760, 0.18, 'square', 0.08, 0.06);
+    this.tone(1560, 180, 0.32, 'sawtooth', 0.1, 0.14);
+    this.noiseBurst(0.45, 2400, 1.4, 0.11, 0.02);
+  }
+
   levelUp() {
     const notes = [523, 659, 784, 1046];
     notes.forEach((n, i) => this.tone(n, n * 1.02, 0.22, 'triangle', 0.09, i * 0.09));
@@ -646,36 +708,150 @@ class SoundEngine {
     osc.stop(now + dur + 0.015);
   }
 
-  startLobbyMusic() {
+  // Warm dark cinematic synth voice (smooth low-pass filter, soft attack, zero harsh buzz!)
+  _heavyNote(freq, dur, type = 'sawtooth', vol = 0.048, cutoff = 460, slideTo = null) {
+    const ctx = this.ensureContext();
+    if (!ctx || !freq || this.muted || this.lobbyMusicMuted) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const filter = ctx.createBiquadFilter();
+    const gain = ctx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, now);
+    if (slideTo) {
+      osc.frequency.exponentialRampToValueAtTime(Math.max(28, slideTo), now + dur);
+    }
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(cutoff, now);
+    filter.frequency.exponentialRampToValueAtTime(Math.max(140, cutoff * 0.55), now + dur);
+    filter.Q.value = 0.85;
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(vol, now + 0.028);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + dur + 0.03);
+  }
+
+  setLobbyMood(mood = 'normal') {
+    const next = mood === 'easy' || mood === 'hard' ? mood : 'normal';
+    const changed = this.lobbyMood !== next;
+    this.lobbyMood = next;
+    if (this.muted || this.lobbyMusicMuted) return;
+    if (this.lobbyMusicTimer) {
+      if (changed) {
+        this.stopLobbyMusic();
+        this.lobbyStep = 0;
+        this.startLobbyMusic(next);
+      }
+    } else {
+      this.lobbyStep = 0;
+      this.startLobbyMusic(next);
+    }
+  }
+
+  startLobbyMusic(moodOverride = null) {
+    if (moodOverride === 'easy' || moodOverride === 'normal' || moodOverride === 'hard') {
+      this.lobbyMood = moodOverride;
+    }
     if (this.lobbyMusicTimer) return;
     if (this.muted || this.lobbyMusicMuted) return;
     const ctx = this.ensureContext();
     if (!ctx) return;
 
-    // 64-step (4-bar, 16th-note) goofy NES circus-alley funk loop!
-    // Lead melody (MIDI note numbers, 0 = rest, 'BOING'/'HONK'/'COIN' = silly 8-bit fills!)
-    const lead = [
-      72, 0, 75, 0, 78, 79, 0, 75, 72, 0, 70, 72, 0, 0, 67, 0,
-      72, 0, 75, 78, 79, 0, 84, 0, 82, 79, 78, 75, 72, 0, 'BOING', 0,
-      77, 0, 80, 0, 84, 80, 77, 0, 75, 0, 79, 0, 82, 79, 75, 0,
-      74, 75, 77, 79, 80, 79, 77, 75, 74, 0, 71, 0, 'HONK', 0, 'COIN', 0,
-    ];
-    // Fat bouncy NES triangle bassline
-    const bass = [
-      48, 0, 55, 0, 48, 0, 51, 53, 48, 0, 55, 0, 46, 0, 53, 0,
-      48, 0, 55, 0, 51, 0, 54, 0, 55, 0, 51, 0, 48, 0, 43, 0,
-      53, 0, 60, 0, 53, 0, 56, 0, 48, 0, 55, 0, 48, 0, 51, 0,
-      50, 0, 57, 0, 55, 0, 50, 0, 43, 47, 50, 55, 43, 0, 55, 0,
-    ];
-    // Silly rapid 8-bit chord arpeggios on offbeats
-    const arp = [
-      0, 60, 63, 67, 0, 60, 63, 67, 0, 60, 63, 67, 0, 58, 62, 65,
-      0, 60, 63, 67, 0, 63, 67, 70, 0, 60, 63, 67, 0, 60, 0, 0,
-      0, 65, 68, 72, 0, 65, 68, 72, 0, 60, 63, 67, 0, 60, 63, 67,
-      0, 62, 65, 69, 0, 67, 71, 74, 0, 67, 71, 74, 0, 0, 0, 0,
-    ];
+    const mood = this.lobbyMood || 'normal';
 
-    const stepMs = 132; // ~114 BPM goofy arcade bounce
+    // === 1. EASY: "CURBSIDE LO-FI CHILL" (~78 BPM warm sine/triangle sunset groove) ===
+    const easyTrack = {
+      stepMs: 192,
+      lead: [
+        76, 0, 0, 79, 0, 0, 74, 0, 72, 0, 0, 0, 69, 0, 72, 0,
+        74, 0, 0, 72, 0, 0, 69, 0, 67, 0, 0, 0, 0, 0, 72, 0,
+        77, 0, 0, 76, 0, 0, 72, 0, 74, 0, 0, 72, 0, 0, 69, 0,
+        71, 0, 0, 74, 0, 0, 76, 0, 72, 0, 0, 0, 0, 0, 0, 0,
+      ],
+      bass: [
+        48, 0, 0, 0, 0, 0, 48, 0, 45, 0, 0, 0, 0, 0, 45, 0,
+        41, 0, 0, 0, 0, 0, 41, 0, 43, 0, 0, 0, 43, 0, 47, 0,
+        41, 0, 0, 0, 0, 0, 45, 0, 48, 0, 0, 0, 0, 0, 45, 0,
+        43, 0, 0, 0, 47, 0, 0, 0, 48, 0, 0, 0, 0, 0, 43, 0,
+      ],
+      chords: [
+        [60, 64, 67, 71], null, null, null, null, null, null, null,
+        [57, 60, 64, 67], null, null, null, null, null, null, null,
+        [53, 57, 60, 64], null, null, null, null, null, null, null,
+        [55, 59, 62, 67], null, null, null, null, null, null, null,
+        [53, 57, 60, 64], null, null, null, null, null, null, null,
+        [60, 64, 67, 71], null, null, null, null, null, null, null,
+        [55, 59, 62, 69], null, null, null, null, null, null, null,
+        [60, 64, 67, 71], null, null, null, null, null, null, null,
+      ],
+    };
+
+    // === 2. NORMAL: "WEST COAST ALLEY CRUISE" (~99 BPM GTA San Andreas / G-Funk street beat!) ===
+    const normalTrack = {
+      stepMs: 152,
+      // Bouncy G-minor Moog funk bassline
+      bass: [
+        43, 0, 0, 43, 0, 0, 46, 0, 48, 0, 46, 0, 43, 0, 41, 0,
+        43, 0, 0, 43, 0, 46, 48, 0, 50, 0, 48, 0, 46, 0, 43, 0,
+        48, 0, 0, 48, 0, 0, 50, 0, 51, 0, 50, 0, 48, 0, 46, 0,
+        45, 0, 0, 45, 0, 48, 50, 0, 43, 0, 41, 0, 43, 0, 0, 0,
+      ],
+      // Warm Rhodes electric piano minor-7th offbeat stabs
+      chords: [
+        null, null, [55, 58, 62, 65], null, null, null, null, null,
+        null, null, [55, 58, 62, 65], null, null, null, [53, 57, 60, 65], null,
+        null, null, [55, 58, 62, 65], null, null, null, null, null,
+        null, null, [58, 62, 65, 69], null, null, null, null, null,
+        null, null, [60, 63, 67, 70], null, null, null, null, null,
+        null, null, [60, 63, 67, 70], null, null, null, [58, 62, 65, 69], null,
+        null, null, [57, 60, 62, 66], null, null, null, null, null,
+        null, null, [55, 58, 62, 65], null, null, null, null, null,
+      ],
+      // Smooth West Coast gliding synth lead (pure sine/triangle, zero shrill chiptune honks!)
+      lead: [
+        0, 0, 0, 0, 67, 0, 70, 0, 72, 0, 70, 0, 67, 0, 0, 0,
+        0, 0, 65, 67, 70, 0, 0, 0, 74, 0, 72, 0, 70, 0, 67, 0,
+        0, 0, 0, 0, 72, 0, 75, 0, 74, 0, 72, 0, 70, 0, 67, 0,
+        69, 0, 0, 70, 74, 0, 72, 0, 67, 0, 0, 0, 0, 0, 0, 0,
+      ],
+    };
+
+    // === 3. HARD: "DARK BOSS WARPATH" (~108 BPM deep cinematic war drums, warm sub-bass & dark brass horns!) ===
+    const hardTrack = {
+      stepMs: 138,
+      // Deep pulsing bassline in D minor (warm, menacing, spacious — zero shrill buzzing!)
+      bass: [
+        38, 0, 0, 38, 0, 0, 41, 0, 38, 0, 0, 38, 0, 43, 41, 0,
+        38, 0, 0, 38, 0, 0, 45, 0, 43, 0, 41, 0, 36, 0, 38, 0,
+        34, 0, 0, 34, 0, 0, 38, 0, 36, 0, 0, 36, 0, 41, 36, 0,
+        38, 0, 0, 38, 0, 43, 41, 0, 38, 0, 36, 0, 38, 0, 0, 0,
+      ],
+      // Deep cinematic dark brass power swells (long resonant sustains on bar hits!)
+      brass: [
+        [38, 45, 50], null, null, null, null, null, null, null,
+        [38, 45, 53], null, null, null, null, null, null, null,
+        [38, 45, 50], null, null, null, null, null, null, null,
+        [36, 43, 48], null, null, null, [38, 45, 50], null, null, null,
+        [34, 41, 46], null, null, null, null, null, null, null,
+        [36, 43, 48], null, null, null, null, null, null, null,
+        [38, 45, 50], null, null, null, [36, 43, 48], null, null, null,
+        [38, 45, 50], null, null, null, null, null, null, null,
+      ],
+      // Moody dark synth melody (smooth filtered triangle/sine in warm mid-low register)
+      lead: [
+        50, 0, 0, 0, 53, 0, 0, 0, 57, 0, 0, 55, 53, 0, 50, 0,
+        0, 0, 50, 0, 53, 0, 57, 0, 55, 0, 0, 53, 52, 0, 50, 0,
+        46, 0, 0, 0, 50, 0, 53, 0, 55, 0, 0, 0, 53, 0, 50, 0,
+        50, 0, 0, 53, 55, 0, 53, 0, 50, 0, 0, 0, 0, 0, 0, 0,
+      ],
+    };
+
+    const stepMs = mood === 'easy' ? easyTrack.stepMs : mood === 'hard' ? hardTrack.stepMs : normalTrack.stepMs;
+
     const tick = () => {
       if (this.muted || this.lobbyMusicMuted) {
         this.stopLobbyMusic();
@@ -683,46 +859,102 @@ class SoundEngine {
       }
       const s = this.lobbyStep % 64;
       this.lobbyStep++;
-
-      // 1. Lead channel (Square wave + ridiculous comedy SFX fills!)
-      const l = lead[s];
-      if (l === 'BOING') {
-        this._chipNote(210, 0.22, 'square', 0.05, 860);
-      } else if (l === 'HONK') {
-        this._chipNote(330, 0.11, 'sawtooth', 0.055, 315);
-        setTimeout(() => {
-          if (this.lobbyMusicTimer) this._chipNote(277, 0.14, 'sawtooth', 0.055, 255);
-        }, 125);
-      } else if (l === 'COIN') {
-        this._chipNote(988, 0.07, 'square', 0.045);
-        setTimeout(() => {
-          if (this.lobbyMusicTimer) this._chipNote(1318, 0.16, 'square', 0.045);
-        }, 70);
-      } else if (typeof l === 'number' && l > 0) {
-        this._chipNote(this._midiHz(l), 0.11, 'square', 0.038);
-      }
-
-      // 2. Triangle bassline
-      const b = bass[s];
-      if (b > 0) {
-        this._chipNote(this._midiHz(b), 0.15, 'triangle', 0.068);
-      }
-
-      // 3. Soft 8-bit arpeggio shimmer
-      const a = arp[s];
-      if (a > 0) {
-        this._chipNote(this._midiHz(a), 0.065, 'square', 0.015);
-      }
-
-      // 4. 8-bit NES drums (kick on 0, 8, 10; crisp snare on 4, 12; hi-hat on odd 16ths)
       const beat = s % 16;
-      if (beat === 0 || beat === 8 || beat === 10) {
-        this._chipNote(140, 0.09, 'triangle', 0.08, 38);
+
+      if (mood === 'easy') {
+        // Warm Rhodes-style chill pads + mellow sine melody + laid-back lo-fi brush beat
+        const l = easyTrack.lead[s];
+        if (l > 0) {
+          this._chipNote(this._midiHz(l), 0.34, 'sine', 0.036);
+          this._chipNote(this._midiHz(l - 12), 0.28, 'triangle', 0.014);
+        }
+        const b = easyTrack.bass[s];
+        if (b > 0) {
+          this._chipNote(this._midiHz(b), 0.36, 'triangle', 0.055);
+        }
+        const ch = easyTrack.chords[s];
+        if (ch) {
+          for (const note of ch) {
+            this._chipNote(this._midiHz(note), 0.85, 'sine', 0.015);
+          }
+        }
+        if (beat === 0 || beat === 10) {
+          this._chipNote(105, 0.12, 'sine', 0.065, 42);
+        }
+        if (beat === 4 || beat === 12) {
+          this.noiseBurst(0.055, 1600, 0.8, 0.022);
+        } else if (beat % 4 === 2) {
+          this.noiseBurst(0.02, 5200, 1.8, 0.01);
+        }
+        return;
+      }
+
+      if (mood === 'hard') {
+        // Dark cinematic war-drums, deep warm sub-bass, rich low-passed brass swells & moody minor lead!
+        const b = hardTrack.bass[s];
+        if (b > 0) {
+          this._heavyNote(this._midiHz(b), 0.24, 'sawtooth', 0.046, 380);
+          this._chipNote(this._midiHz(b), 0.26, 'sine', 0.085);
+        }
+
+        const br = hardTrack.brass[s];
+        if (br) {
+          for (const note of br) {
+            this._heavyNote(this._midiHz(note), 0.85, 'sawtooth', 0.022, 440);
+          }
+        }
+
+        const l = hardTrack.lead[s];
+        if (l > 0) {
+          const hz = this._midiHz(l);
+          this._heavyNote(hz, 0.42, 'triangle', 0.048, 720);
+          this._heavyNote(hz * 0.5, 0.42, 'sine', 0.032, 420);
+        }
+
+        // Deep chest-thumping war drums & low taiko toms (zero harsh high-frequency hiss!)
+        if (beat === 0 || beat === 6 || beat === 8 || beat === 14) {
+          this._chipNote(96, 0.16, 'sine', 0.13, 30);
+          this._chipNote(68, 0.12, 'triangle', 0.06, 28);
+        }
+        if (beat === 4 || beat === 12) {
+          this._chipNote(142, 0.12, 'triangle', 0.09, 52);
+          this.noiseBurst(0.11, 780, 0.65, 0.048);
+        } else if (beat === 3 || beat === 11) {
+          this._chipNote(118, 0.09, 'sine', 0.06, 58);
+        }
+        return;
+      }
+
+      // NORMAL: Smooth ~99 BPM West Coast G-Funk Street Beat (Moog bass + Rhodes stabs + mellow synth glide + boom-bap!)
+      const b = normalTrack.bass[s];
+      if (b > 0) {
+        this._heavyNote(this._midiHz(b), 0.24, 'sawtooth', 0.044, 410);
+        this._chipNote(this._midiHz(b), 0.26, 'sine', 0.075);
+      }
+
+      const ch = normalTrack.chords[s];
+      if (ch) {
+        for (const note of ch) {
+          this._heavyNote(this._midiHz(note), 0.36, 'triangle', 0.022, 920);
+        }
+      }
+
+      const l = normalTrack.lead[s];
+      if (l > 0) {
+        const hz = this._midiHz(l);
+        this._heavyNote(hz, 0.34, 'sine', 0.036, 1250, hz * 1.008);
+        this._heavyNote(hz * 0.5, 0.3, 'triangle', 0.016, 680);
+      }
+
+      // Crisp West Coast Boom-Bap drums
+      if (beat === 0 || beat === 7 || beat === 10) {
+        this._chipNote(112, 0.12, 'sine', 0.1, 36);
       }
       if (beat === 4 || beat === 12) {
-        this.noiseBurst(0.065, 2200, 1.1, 0.04);
-      } else if (beat % 2 === 1) {
-        this.noiseBurst(0.025, 6800, 2.0, 0.016);
+        this.noiseBurst(0.08, 1650, 0.9, 0.046);
+        this._chipNote(190, 0.06, 'triangle', 0.05, 88);
+      } else if (beat % 2 === 0) {
+        this.noiseBurst(0.022, 4600, 1.8, 0.014);
       }
     };
 

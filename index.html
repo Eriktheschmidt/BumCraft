@@ -11,7 +11,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@700;800;900&family=Inter:wght@500;600;700;800;900&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./styles.css?v=14" />
+  <link rel="preload" as="image" href="./assets/lobby-skidrow.jpg" />
+  <link rel="stylesheet" href="./styles.css?v=18" />
   <script type="importmap">
     {
       "imports": {
@@ -200,15 +201,14 @@
             <li><b>S</b>: Stop &nbsp;|&nbsp; <b>H</b>: Hold Position &nbsp;|&nbsp; <b>P</b>: Patrol</li>
             <li><b>G</b>: Gather &nbsp;|&nbsp; <b>R</b>: Repair</li>
             <li><b>B</b>: Build Menu (<b>H</b> 7-Eleven, <b>F</b> KFC / Taco Bell Farm, <b>B</b> Homeless Shelter, <b>L</b> Pawn Shop, <b>A</b> Roommate House, <b>W</b> Fence, <b>T</b> Flaming Trash Can)</li>
-            <li><b>O</b>: Hero Skill Menu (spend level-up points)</li>
-            <li><b>H/Q</b>: Baja Blast Heal &nbsp;|&nbsp; <b>T/W</b>: Diablo Sauce Toss</li>
-            <li><b>U/R</b>: Crunchwrap Nova (Ultimate Lv 6)</li>
+            <li><b>O</b>: Hero Skill Menu (upgrade 3 Character Passives + 1 Manual Super!)</li>
+            <li><b>U/R</b>: Manual Hero Super (✈️ Plane Crash, 🚽 Toilet Flood, 🌯 C4 Burrito, ⚡ Hack Shock, 💥 Kickflip Slam!)</li>
             <li><b>Numpad 7,8,4,5,1,2</b>: Use Inventory Gear</li>
           </ul>
           <h3>Recruiting &amp; Heroes</h3>
           <ul>
             <li><b>7-Eleven</b>: <b>P</b> Can Collector</li>
-            <li><b>Homeless Shelter</b>: <b>F</b> Hans Moleman, <b>R</b> The Warthog, <b>E</b> Social Worker (Healer)</li>
+            <li><b>Homeless Shelter</b>: <b>F</b> Hans Moleman (Melee), <b>R</b> The Warthog (Ranged), <b>E</b> Social Worker (Healer)</li>
             <li><b>Roommate House</b>: Pick ANY 1 of the 5 Roommates — Jason (<b>J</b>), Andrew (<b>A</b>), Matt (<b>M</b>), Dan (<b>D</b>), or Tyler (<b>T</b>)!</li>
             <li><b>Pawn Shop</b>: <b>U</b> Heavy Street Gear Upgrade &amp; Scrap Drop-Off</li>
           </ul>
@@ -217,33 +217,9 @@
     </div>
   </div>
 
-  <!-- Alley Map & Online Room Selector Modal -->
-  <div id="map-modal" class="modal">
-    <div class="modal-card map-modal-card">
-      <div class="modal-header">
-        <h2>🔥 BUMCRAFT — Choose Your Alley Battleground</h2>
-        <button id="close-map-modal" class="modal-close hidden">✕</button>
-      </div>
-      <div class="setup-section-title">1. Select Dirty Alley Battleground (Pick your Roommate Hero in-game at the Roommate House!)</div>
-      <div id="map-picker-grid" class="map-picker-grid"></div>
-      <div class="setup-section-title">2. Online 2-Player Lobby</div>
-      <div id="multiplayer-box" class="mp-box">
-        <div id="mp-status" class="mp-status">Play Solo vs AI, or open a 2-Player Lobby with Ready check &amp; chat.</div>
-        <div class="mp-actions">
-          <button id="btn-host-mp" class="top-btn">🌐 Host Lobby</button>
-          <input id="join-room-input" class="mp-code-input" type="text" placeholder="Room code..." maxlength="24" />
-          <button id="btn-join-mp" class="top-btn">Join</button>
-        </div>
-      </div>
-      <div class="modal-footer-actions">
-        <button id="btn-start-match" class="primary-btn">⚔️ LAUNCH SOLO SKIRMISH</button>
-      </div>
-    </div>
-  </div>
-
   <!-- Studio-Grade BumCraft Title & Match Lobby -->
-  <div id="lobby-modal" class="modal lobby-backdrop hidden">
-    <div id="lobby-bg-a" class="lobby-bg-layer active"></div>
+  <div id="lobby-modal" class="modal lobby-backdrop">
+    <div id="lobby-bg-a" class="lobby-bg-layer active" style="background-image: url('./assets/lobby-skidrow.jpg')"></div>
     <div id="lobby-bg-b" class="lobby-bg-layer"></div>
     <div class="lobby-vignette"></div>
 
@@ -253,7 +229,7 @@
         <div class="lobby-title-block">
           <div class="lobby-eyebrow">REAL-TIME URBAN STRATEGY</div>
           <h1 class="lobby-wordmark">BUMCRAFT</h1>
-          <div id="lobby-status-line" class="lobby-sub"></div>
+          <div id="lobby-status-line" class="lobby-sub status-connecting">Connecting...</div>
         </div>
         <div class="lobby-header-actions">
           <div id="lobby-online-controls" class="lobby-online-controls">
@@ -317,12 +293,34 @@
       <!-- Live 4-Player Roster + Press-Enter Chat -->
       <div id="lobby-online-body">
         <div class="lobby-section-label">Match Roster</div>
-        <div id="lobby-players-roster" class="lobby-players-grid"></div>
+        <div id="lobby-players-roster" class="lobby-players-grid">
+          <div class="lobby-player-card is-me">
+            <span class="lobby-team-dot s0"></span>
+            <input class="lobby-name-input" type="text" maxlength="16" placeholder="Player 1" autocomplete="off" spellcheck="false" />
+            <span class="lobby-you-tag">YOU</span>
+            <button type="button" class="lobby-ready-badge clickable waiting">Not Ready</button>
+          </div>
+          <div class="lobby-player-card empty-slot">
+            <span class="lobby-team-dot s1"></span>
+            <span class="lobby-slot-label muted">Open Slot</span>
+            <button type="button" class="lobby-add-ai-btn">+ Add AI</button>
+          </div>
+          <div class="lobby-player-card empty-slot">
+            <span class="lobby-team-dot s2"></span>
+            <span class="lobby-slot-label muted">Open Slot</span>
+            <button type="button" class="lobby-add-ai-btn">+ Add AI</button>
+          </div>
+          <div class="lobby-player-card empty-slot">
+            <span class="lobby-team-dot s3"></span>
+            <span class="lobby-slot-label muted">Open Slot</span>
+            <button type="button" class="lobby-add-ai-btn">+ Add AI</button>
+          </div>
+        </div>
 
         <div id="lobby-chat-section">
           <div class="lobby-section-label">Lobby Chat <span class="lobby-hint">· Press Enter</span></div>
           <div class="lobby-chat-box">
-            <div id="lobby-chat-log" class="lobby-chat-log"></div>
+            <div id="lobby-chat-log" class="lobby-chat-log"><div class="lobby-chat-msg sys">Send friends the BumCraft link — they join automatically.</div></div>
             <div class="lobby-chat-input-row">
               <input id="lobby-chat-input" type="text" maxlength="160" placeholder="Send a message..." autocomplete="off" />
               <button id="btn-lobby-send" class="lobby-glass-btn send-btn" type="button">Send</button>
@@ -348,6 +346,13 @@
     </div>
   </div>
 
-  <script type="module" src="./src/main.js?v=12"></script>
+  <script>
+    try {
+      const savedName = (sessionStorage.getItem('bumcraft-player-name') ?? localStorage.getItem('bumcraft-player-name') ?? '').trim().slice(0, 16);
+      const nameInput = document.querySelector('#lobby-players-roster .lobby-name-input');
+      if (nameInput && savedName) nameInput.value = savedName;
+    } catch {}
+  </script>
+  <script type="module" src="./src/main.js?v=21"></script>
 </body>
 </html>

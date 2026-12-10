@@ -795,6 +795,49 @@ button, input {
   text-shadow: 0 1px 2px #000;
 }
 
+.cmd-level.role-melee {
+  font-size: 7.8px;
+  letter-spacing: 0.3px;
+  color: #ffb36b;
+  background: rgba(124, 45, 18, 0.72);
+  border: 1px solid rgba(251, 146, 60, 0.55);
+  border-radius: 3px;
+  padding: 0 3px;
+  top: 2px;
+  left: 3px;
+}
+
+.cmd-level.role-ranged {
+  font-size: 7.8px;
+  letter-spacing: 0.3px;
+  color: #7dd3fc;
+  background: rgba(12, 74, 110, 0.72);
+  border: 1px solid rgba(56, 189, 248, 0.55);
+  border-radius: 3px;
+  padding: 0 3px;
+  top: 2px;
+  left: 3px;
+}
+
+.cmd-level.role-heal {
+  font-size: 7.8px;
+  letter-spacing: 0.3px;
+  color: #86efac;
+  background: rgba(20, 83, 45, 0.72);
+  border: 1px solid rgba(74, 222, 128, 0.55);
+  border-radius: 3px;
+  padding: 0 3px;
+  top: 2px;
+  left: 3px;
+}
+
+.cmd-btn.passive-active:disabled {
+  opacity: 0.94;
+  border-color: rgba(74, 222, 128, 0.58);
+  box-shadow: inset 0 0 10px rgba(34, 197, 94, 0.22);
+  cursor: default;
+}
+
 .cmd-cd {
   position: absolute;
   inset: 0;
@@ -962,121 +1005,16 @@ button, input {
   display: none !important;
 }
 
-/* === MAP & HERO PICKER MODAL === */
-.map-modal-card {
-  max-width: 860px;
-}
-
-.setup-section-title {
-  font-size: 13px;
-  font-weight: 800;
-  text-transform: uppercase;
-  letter-spacing: 0.8px;
-  color: #f4c44e;
-  margin: 12px 0 8px;
-}
-
-.map-picker-grid {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 10px;
-}
-
-.picker-card {
-  background: linear-gradient(180deg, #2d251c 0%, #18130e 100%);
-  border: 2px solid #6b542c;
-  border-radius: 7px;
-  padding: 10px 12px;
-  cursor: pointer;
-  transition: border-color 0.1s, transform 0.08s;
-  text-align: left;
-  color: #efe2c6;
-}
-
-.picker-card:hover {
-  border-color: #d7ad56;
-  transform: translateY(-1px);
-}
-
-.picker-card.selected {
-  border-color: #ffd854;
-  background: linear-gradient(180deg, #3e311e 0%, #231a0f 100%);
-  box-shadow: 0 0 14px rgba(255, 216, 84, 0.35);
-}
-
-.picker-icon {
-  font-size: 26px;
-  margin-bottom: 4px;
-}
-
-.picker-name {
-  font-size: 14px;
-  font-weight: 800;
-  color: #ffe07c;
-}
-
-.picker-sub {
-  font-size: 11px;
-  color: #cbb894;
-  margin: 2px 0 5px;
-}
-
-.picker-desc {
-  font-size: 11.5px;
-  line-height: 1.35;
-  color: #ddd0b7;
-}
-
-.hero-picker-grid {
-  display: grid;
-  grid-template-columns: repeat(5, 1fr);
-  gap: 8px;
-}
-
-.hero-picker-grid .picker-card {
-  text-align: center;
-  padding: 8px 6px;
-}
-
-.hero-picker-grid .picker-name {
-  font-size: 12.5px;
-}
-
-.modal-footer-actions {
-  margin-top: 16px;
-  display: flex;
-  justify-content: flex-end;
-}
-
 #hero-rail-list {
   display: flex;
   flex-direction: column;
   gap: 6px;
 }
 
-.mp-box {
-  background: rgba(0, 0, 0, 0.35);
-  border: 1px solid #6b542c;
-  border-radius: 6px;
-  padding: 10px 12px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-
-.mp-status {
-  font-size: 12px;
-  color: #e2d3b5;
-  flex: 1;
-  min-width: 240px;
-}
-
-.mp-actions {
-  display: flex;
-  gap: 6px;
-  flex-wrap: wrap;
+/* Hide in-game HUD chrome while the full-screen Title & Match Lobby is open */
+body:has(#lobby-modal:not(.hidden)) :is(#top-bar, #bottom-hud, #left-rail, #control-groups-bar, #alert-feed, #chat-log, #world-overlays) {
+  visibility: hidden !important;
+  pointer-events: none !important;
 }
 
 /* === CLASSIC WARCRAFT III IN-GAME CHAT (Enter to Chat) === */
@@ -1192,7 +1130,6 @@ body.is-touch #touch-quick-bar {
 }
 
 body:has(#lobby-modal:not(.hidden)) #touch-quick-bar,
-body:has(#map-modal:not(.hidden)) #touch-quick-bar,
 body:has(#gameover-modal:not(.hidden)) #touch-quick-bar {
   display: none !important;
 }
@@ -1226,23 +1163,6 @@ body:has(#gameover-modal:not(.hidden)) #touch-quick-bar {
 
 .touch-pill:active {
   transform: scale(0.94);
-}
-
-/* === CLEAN 2-PLAYER ONLINE LOBBY === */
-.mp-code-input {
-  background: rgba(15, 12, 9, 0.9);
-  border: 1px solid #7d6234;
-  border-radius: 4px;
-  color: #fff3d1;
-  padding: 4px 8px;
-  font-size: 12px;
-  width: 118px;
-  outline: none;
-  user-select: text;
-}
-
-.mp-code-input:focus {
-  border-color: #ffd854;
 }
 
 /* === STUDIO-GRADE TITLE & MATCHMAKING LOBBY === */
@@ -2794,8 +2714,7 @@ body:has(#gameover-modal:not(.hidden)) #touch-quick-bar {
     font-size: 15.5px;
   }
 
-  .hotkeys-columns,
-  .map-picker-grid {
+  .hotkeys-columns {
     grid-template-columns: 1fr;
     gap: 10px;
   }

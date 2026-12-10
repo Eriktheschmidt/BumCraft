@@ -40,6 +40,9 @@ mimetypes.add_type('application/javascript', '.js')
 mimetypes.add_type('text/css', '.css')
 mimetypes.add_type('image/svg+xml', '.svg')
 class Handler(http.server.SimpleHTTPRequestHandler):
+    def end_headers(self):
+        self.send_header('Cache-Control', 'no-cache')
+        super().end_headers()
     def log_message(self, fmt, *args): pass
 http.server.ThreadingHTTPServer(('0.0.0.0', $Port), Handler).serve_forever()
 "@

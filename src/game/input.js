@@ -1,7 +1,7 @@
 import * as THREE from 'three';
-import { BUILDING_TYPES, HERO_SPELLS, UNIT_TYPES } from '../data/roster.js';
-import { createBuildingMesh } from '../engine/meshes.js';
-import { sound } from '../engine/audio.js';
+import { BUILDING_TYPES, HERO_SPELLS, UNIT_TYPES } from '../data/roster.js?v=16';
+import { createBuildingMesh } from '../engine/meshes.js?v=20';
+import { sound } from '../engine/audio.js?v=21';
 
 // Full Classic Warcraft III Mouse & Keyboard Controller
 export class InputController {
@@ -1309,11 +1309,33 @@ export class InputController {
 
     if (this.commandMode === 'spell' && this.pendingSpellId) {
       const hero = this.getActiveSubgroup().find((u) => u.type.isHero) || units.find((u) => u.type.isHero);
-      if (hero && (pick.kind === 'unit' || pick.kind === 'building')) {
-        if (this.world.isGuest && this.sendNetCmd) {
-          this.sendNetCmd({ type: 'cmd', action: 'castSpell', heroId: hero.id, spellId: this.pendingSpellId, targetId: pick.entity.id });
-        } else {
-          this.world.castHeroSpell(hero, this.pendingSpellId, pick.entity);
+      const sp = HERO_SPELLS[this.pendingSpellId];
+      if (hero && sp) {
+        if (sp.targetType === 'point') {
+          const tx = pick.entity ? pick.entity.x : pick.point?.x;
+          const tz = pick.entity ? pick.entity.z : pick.point?.z;
+          if (typeof tx === 'number' && typeof tz === 'number') {
+            this.world.spawnClickMarker(tx, tz, sp.vfxColor || 0xffae00);
+            if (this.world.isGuest && this.sendNetCmd) {
+              this.sendNetCmd({
+                type: 'cmd',
+                action: 'castSpell',
+                heroId: hero.id,
+                spellId: this.pendingSpellId,
+                targetId: pick.entity?.id || null,
+                x: tx,
+                z: tz,
+              });
+            } else {
+              this.world.castHeroSpell(hero, this.pendingSpellId, pick.entity || { x: tx, z: tz, isPoint: true, alive: true });
+            }
+          }
+        } else if (pick.kind === 'unit' || pick.kind === 'building') {
+          if (this.world.isGuest && this.sendNetCmd) {
+            this.sendNetCmd({ type: 'cmd', action: 'castSpell', heroId: hero.id, spellId: this.pendingSpellId, targetId: pick.entity.id });
+          } else {
+            this.world.castHeroSpell(hero, this.pendingSpellId, pick.entity);
+          }
         }
       }
       this.cancelMode();
@@ -1412,10 +1434,9 @@ export class InputController {
 
   // === KEYBOARD (100% CLASSIC WARCRAFT III HOTKEYS!) ===
   handleKeyDown(e) {
-    // Pause all RTS hotkeys while Lobby or Map Setup modal is open, or typing in any input!
-    const lobbyOpen = !document.getElementById('lobby-modal')?.classList.contains('hidden');
-    const mapModalOpen = !document.getElementById('map-modal')?.classList.contains('hidden');
-    if (lobbyOpen || mapModalOpen) return;
+    // Pause all RTS hotkeys while Lobby modal is open, or typing in any input!
+    const lobbyModalEl = document.getElementById('lobby-modal');
+    if (lobbyModalEl && !lobbyModalEl.classList.contains('hidden')) return;
 
     const chatInput = document.getElementById('chat-input');
     const chatWrap = document.getElementById('chat-input-wrap');
@@ -1468,9 +1489,6 @@ export class InputController {
       this.hud.markDirty();
       return;
     }
-
-    // Ignore game keys if map setup modal is open
-    if (!document.getElementById('map-modal')?.classList.contains('hidden')) return;
 
     // F1: Select Hero (double-tap centers camera!)
     if (e.key === 'F1') {
