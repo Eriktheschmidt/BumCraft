@@ -158,6 +158,43 @@ export const ITEMS = {
     consumable: false,
     bonusDamage: 14,
   },
+  loose_change: {
+    id: 'loose_change',
+    name: 'Fistful of Sticky Loose Change',
+    icon: '🪙',
+    desc: 'One-Time Use: Cashes in at the corner store for +120 Cans and +80 HP.',
+    consumable: true,
+    bonusGold: 120,
+    heal: 80,
+    vfxColor: 0xfacc15,
+    banner: '🪙 +120 CANS & +80 HP!',
+  },
+  roller_dog: {
+    id: 'roller_dog',
+    name: '2019 7-Eleven Roller Dog',
+    icon: '🌭',
+    desc: 'One-Time Use: Been spinning on the metal rollers since 2019. Restores +320 HP immediately!',
+    consumable: true,
+    heal: 320,
+  },
+  white_monster: {
+    id: 'white_monster',
+    name: 'Half-Flat White Monster',
+    icon: '🧪',
+    desc: 'One-Time Use: Found warm in a shopping cart. Restores +220 Energy & 8s speed boost!',
+    consumable: true,
+    mana: 220,
+    hasteDuration: 8,
+  },
+  narcan_shot: {
+    id: 'narcan_shot',
+    name: 'Emergency Alley Narcan',
+    icon: '💉',
+    desc: 'One-Time Use: Instant street recovery! Restores +260 HP and +140 Energy immediately.',
+    consumable: true,
+    heal: 260,
+    mana: 140,
+  },
 };
 
 export const HERO_SPELLS = {
@@ -1128,7 +1165,7 @@ export const UNIT_TYPES = {
     xpBounty: 135,
     goldBounty: 55,
     dropsItem: true,
-    lootPool: ['mystery_baggie', 'four_loko', 'stale_burrito', 'loose_cigs', 'stolen_taser', 'losing_scratcher', 'box_cutter', 'heavy_wrench', 'lucky_hoodie', 'rebar_bat', 'copper_vest'],
+    lootPool: ['mystery_baggie', 'four_loko', 'stale_burrito', 'loose_cigs', 'stolen_taser', 'losing_scratcher', 'box_cutter', 'loose_change', 'roller_dog', 'white_monster', 'narcan_shot', 'heavy_wrench', 'lucky_hoodie', 'rebar_bat', 'copper_vest'],
     desc: 'Feral, hyper-scrappy alley tweaker guarding mid-map upgrade stashes. Hits fast and drops Hero upgrades!',
   },
   skid_row_king: {
