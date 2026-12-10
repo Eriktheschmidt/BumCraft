@@ -26,8 +26,11 @@ class SoundEngine {
   _selectVoice(voiceSlot = 0, preferFemale = false) {
     const all = this.voices || [];
     if (all.length === 0) return null;
-    const en = all.filter((v) => /^en([-_]|$)/i.test(v.lang));
-    const pool = en.length > 0 ? en : all;
+    // Strictly prefer American English (en-US) so Can Collectors & LA street bums never sound British/UK!
+    const nonUsNameRe = /\b(uk|british|england|australia|australian|indian|irish|scottish|south african|new zealand)\b/i;
+    const us = all.filter((v) => /^en[-_]US/i.test(v.lang) && !nonUsNameRe.test(v.name || ''));
+    const en = all.filter((v) => /^en([-_]|$)/i.test(v.lang) && !nonUsNameRe.test(v.name || ''));
+    const pool = us.length > 0 ? us : en.length > 0 ? en : all;
 
     const femaleRe = /\b(female|zira|samantha|victoria|karen|moira|tessa|fiona|kate|serena|allison|ava|susan|hazel|aria|jenny|ana|michelle|emma|sonia|libby|maisie|natasha|clara|sara|elena|cora|monica|heather|linda|catherine)\b/i;
     const maleRe = /\b(male|david|mark|daniel|alex|fred|aaron|arthur|oliver|gordon|guy|andrew|brian|christopher|eric|roger|steffan|ryan|thomas|william|liam|connor|james|mitchell|george|martin|tom|reed|rocko|grandpa|eddy|richard|sean)\b/i;
@@ -39,8 +42,7 @@ class SoundEngine {
       const name = v.name || '';
       if (naturalRe.test(name)) s += 55;
       if (/google/i.test(name)) s += 35;
-      if (/en[-_]US/i.test(v.lang)) s += 10;
-      else if (/en[-_](GB|AU|CA)/i.test(v.lang)) s += 6;
+      if (/en[-_]US/i.test(v.lang)) s += 20;
       if (roboticRe.test(name)) s -= 25;
       if (preferFemale) {
         if (femaleRe.test(name)) s += 40;
@@ -54,7 +56,6 @@ class SoundEngine {
 
     const ranked = [...pool].sort((a, b) => score(b) - score(a));
     const topScore = score(ranked[0]);
-    // Keep top-tier voices within 20 points of the best so we don't fall back to robotic voices just to rotate slots
     const topTier = ranked.filter((v) => score(v) >= topScore - 20);
     const slot = Math.abs(Math.floor(voiceSlot || 0)) % topTier.length;
     return topTier[slot] || ranked[0];
