@@ -1,4 +1,5 @@
-// Procedural Web Audio API SFX Engine (Zero external assets required)
+// Procedural Web Audio API SFX Engine + Real Neural Street Voice Clips
+import { VOICE_MANIFEST } from '../data/voiceManifest.js';
 
 class SoundEngine {
   constructor() {
@@ -13,6 +14,10 @@ class SoundEngine {
     this.lastVoiceTime = 0;
     this.lastSpeechTime = 0;
     this.lastWorkerSpeechTime = 0;
+    this._voiceBufferCache = new Map();
+    this._activeVoiceSrc = null;
+    this._activeVoicePlaying = false;
+    this._gritCurves = new Map();
     this.voices = [];
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       const load = () => {
@@ -21,6 +26,116 @@ class SoundEngine {
       load();
       window.speechSynthesis.onvoiceschanged = load;
     }
+  }
+
+  _getGritCurve(amount) {
+    const key = Math.round(amount * 100);
+    if (this._gritCurves.has(key)) return this._gritCurves.get(key);
+    const n = 2048;
+    const curve = new Float32Array(n);
+    const k = Math.max(0.5, amount * 18);
+    for (let i = 0; i < n; i++) {
+      const x = (i * 2) / n - 1;
+      // Subtle asymmetric tube/rasp saturation: adds crusty street vocal grit while keeping speech 100% intelligible
+      const asym = x >= 0 ? x : x * 0.92;
+      curve[i] = ((1 + k * 0.14) * asym) / (1 + k * 0.14 * Math.abs(asym));
+    }
+    this._gritCurves.set(key, curve);
+    return curve;
+  }
+
+  playVoiceClip(unitId, context = 'select', { force = false, volume = 0.92 } = {}) {
+    if (this.muted || !this.voiceEnabled) return true;
+    const entry = VOICE_MANIFEST[unitId];
+    const list = entry?.clips?.[context] || entry?.clips?.select;
+    if (!list || list.length === 0) return false;
+
+    const now = performance.now();
+    if (!force && (this._activeVoicePlaying || now - this.lastSpeechTime < 4200)) return true;
+    this.lastSpeechTime = now;
+
+    const url = list[Math.floor(Math.random() * list.length)];
+    const grit = entry.grit ?? 0.4;
+    const ctx = this.ensureContext();
+    if (!ctx) return true;
+
+    const playBuffer = (buf) => {
+      if (this.muted || !this.voiceEnabled) return;
+      try {
+        if (this._activeVoiceSrc) {
+          try { this._activeVoiceSrc.stop(); } catch {}
+          this._activeVoiceSrc = null;
+        }
+        const src = ctx.createBufferSource();
+        src.buffer = buf;
+        // Tiny organic playback-rate jitter (+/- 2.5%) so repeated lines feel alive, never identical!
+        src.playbackRate.value = 0.975 + Math.random() * 0.05;
+
+        const hp = ctx.createBiquadFilter();
+        hp.type = 'highpass';
+        hp.frequency.value = grit > 0.5 ? 125 : 85;
+
+        const presence = ctx.createBiquadFilter();
+        presence.type = 'peaking';
+        presence.frequency.value = grit > 0.5 ? 1950 : 2400;
+        presence.Q.value = 1.1;
+        presence.gain.value = grit > 0.5 ? 4.0 : 2.0;
+
+        const comp = ctx.createDynamicsCompressor();
+        comp.threshold.value = -18;
+        comp.ratio.value = 4.5;
+        comp.attack.value = 0.005;
+        comp.release.value = 0.12;
+
+        const gain = ctx.createGain();
+        gain.gain.value = volume;
+
+        if (grit > 0.25) {
+          const shaper = ctx.createWaveShaper();
+          shaper.curve = this._getGritCurve(grit);
+          shaper.oversample = '2x';
+          src.connect(hp);
+          hp.connect(presence);
+          presence.connect(shaper);
+          shaper.connect(comp);
+        } else {
+          src.connect(hp);
+          hp.connect(presence);
+          presence.connect(comp);
+        }
+        comp.connect(gain);
+        gain.connect(ctx.destination);
+
+        this._activeVoiceSrc = src;
+        this._activeVoicePlaying = true;
+        src.onended = () => {
+          if (this._activeVoiceSrc === src) {
+            this._activeVoiceSrc = null;
+            this._activeVoicePlaying = false;
+          }
+        };
+        src.start(0);
+      } catch {}
+    };
+
+    if (this._voiceBufferCache.has(url)) {
+      const cached = this._voiceBufferCache.get(url);
+      if (cached && cached !== 'loading') playBuffer(cached);
+      return true;
+    }
+
+    this._voiceBufferCache.set(url, 'loading');
+    fetch(url)
+      .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error('HTTP ' + r.status))))
+      .then((ab) => ctx.decodeAudioData(ab))
+      .then((buf) => {
+        this._voiceBufferCache.set(url, buf);
+        playBuffer(buf);
+      })
+      .catch(() => {
+        this._voiceBufferCache.delete(url);
+      });
+    return true;
   }
 
   _selectVoice(voiceSlot = 0, preferFemale = false) {
@@ -141,6 +256,17 @@ class SoundEngine {
         ? 0.55
         : 0.32;
     if (typeId !== 'hustler' && Math.random() > chance) return;
+
+    // Play real high-quality neural street voice MP3 clip (with Web Audio vocal grit & compression) first!
+    if (typeId && VOICE_MANIFEST[typeId]) {
+      const force = context === 'ready' || context === 'levelup' || context === 'death';
+      if (typeId === 'matt_kelly' && (context === 'ready' || context === 'levelup')) {
+        this.tacoBellBong();
+      }
+      if (this.playVoiceClip(typeId, context, { force })) return;
+    } else if (context === 'death' && VOICE_MANIFEST.rival_death) {
+      if (this.playVoiceClip('rival_death', 'death', { force: false })) return;
+    }
 
     if (typeId === 'hustler') {
       const lines = {
