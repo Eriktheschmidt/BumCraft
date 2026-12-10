@@ -958,7 +958,7 @@ export class HUDController {
       if (item && hero.faction === this.world.localFaction) {
         this.attachAdaptiveTooltip(slot, () => [
           `${item.name} (Numpad ${keys[i]})`,
-          item.consumable ? 'Consumable' : 'Passive Gear',
+          item.consumable ? 'Click / Tap to Use' : 'Passive Gear — Always Active',
           item.desc,
         ]);
         slot.addEventListener('click', () => {

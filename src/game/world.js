@@ -186,20 +186,16 @@ export class GameWorld {
       // 5th Can Collector starts ready right outside Crew HQ so you can immediately press B to build!
     }
 
-    // All Maps (Skid Row, Tenderloin & El Monte): Start with a complete Chain-Link Fence compound
-    // enclosing your entire camp (7-Eleven HQ, Overflowing Dumpster, Newspaper clump & build yard) with 2 Auto-Opening Gates!
-    {
+    // All Maps (Skid Row, Tenderloin & El Monte): Start each base with a mirrored Chain-Link Fence compound
+    // enclosing the entire camp (7-Eleven HQ, Overflowing Dumpster, Newspaper clump & build yard) with 2 Auto-Opening Gates!
+    const buildFenceCompound = (faction, { minX, minZ, cols, rows, gateNorth, gateSouth, gateEast, gateWest }) => {
       const step = 2.18;
-      const minX = -72.5;
-      const cols = 16;
-      const maxX = minX + cols * step; // -37.62
-      const minZ = 33.2;
-      const rows = 18;
-      const maxZ = minZ + rows * step; // 72.44
+      const maxX = minX + cols * step;
+      const maxZ = minZ + rows * step;
 
       const placeFence = (fx, fz, rotY, asGate = false, gateSpan = 2) => {
         if (this.terrain.getHeight(fx, fz) <= this.mapConfig.waterLevel + 0.25) return;
-        const wall = this.spawnBuilding('street_wall', fx, fz, true, rotY, 'PLAYER');
+        const wall = this.spawnBuilding('street_wall', fx, fz, true, rotY, faction);
         if (wall && asGate) {
           wall.isGate = true;
           wall.gateSpan = gateSpan;
@@ -212,34 +208,55 @@ export class GameWorld {
         }
       };
 
-      // North & South fence lines (1 wide Double-Swinging Auto-Opening Gate centered across bays 7-8 on the North wall)
+      // North & South fence lines (wide Double-Swinging Auto-Opening Gate centered across bays 7-8 on the inner-facing wall)
       for (let i = 0; i < cols; i++) {
         const fx = minX + (i + 0.5) * step;
-        if (i === 7) {
+        if (gateNorth && i === 7) {
           placeFence(minX + 8 * step, minZ, 0, true, 2);
-        } else if (i !== 8) {
+        } else if (!(gateNorth && i === 8)) {
           placeFence(fx, minZ, 0, false);
         }
-        placeFence(fx, maxZ, 0, false);
+        if (gateSouth && i === 7) {
+          placeFence(minX + 8 * step, maxZ, 0, true, 2);
+        } else if (!(gateSouth && i === 8)) {
+          placeFence(fx, maxZ, 0, false);
+        }
       }
-      // West & East fence lines (1 wide Double-Swinging Auto-Opening Gate centered across bays 8-9 on the East wall)
+      // West & East fence lines (wide Double-Swinging Auto-Opening Gate centered across bays 8-9 on the inner-facing wall)
       for (let j = 0; j < rows; j++) {
         const fz = minZ + (j + 0.5) * step;
-        placeFence(minX, fz, Math.PI / 2, false);
-        if (j === 8) {
+        if (gateWest && j === 8) {
+          placeFence(minX, minZ + 9 * step, Math.PI / 2, true, 2);
+        } else if (!(gateWest && j === 9)) {
+          placeFence(minX, fz, Math.PI / 2, false);
+        }
+        if (gateEast && j === 8) {
           placeFence(maxX, minZ + 9 * step, Math.PI / 2, true, 2);
-        } else if (j !== 9) {
+        } else if (!(gateEast && j === 9)) {
           placeFence(maxX, fz, Math.PI / 2, false);
         }
       }
-    }
+    };
+
+    // Player 1 (Southwest) compound: gates on North & East walls facing the center of the map
+    buildFenceCompound('PLAYER', {
+      minX: -72.5,
+      minZ: 33.2,
+      cols: 16,
+      rows: 18,
+      gateNorth: true,
+      gateSouth: false,
+      gateEast: true,
+      gateWest: false,
+    });
 
     // 3. Player 2 (2P Online Head-to-Head) OR Eastside Syndicate AI Base (1P Solo)
     const es = this.mapConfig.enemyStart;
     const enemyMine = this.findNearestGoldMine(es.x, es.z);
     if (this.isMultiplayer) {
       // Fair 1v1 Mirror! Player 2 starts with their own Crimson 7-Eleven + 5 Can Collectors!
-      this.spawnBuilding('crew_hq', es.x, es.z, true, 0, 'ENEMY');
+      const p2Hq = this.spawnBuilding('crew_hq', es.x, es.z, true, 0, 'ENEMY');
+      if (p2Hq && enemyMine) p2Hq.rallyTarget = { kind: 'mine', target: enemyMine };
       for (let i = 0; i < 5; i++) {
         const p2w = this.spawnUnit('hustler', es.x + 4.5 - i * 2.1, es.z - 5.5, 'ENEMY');
         if (i < 3 && enemyMine) {
@@ -267,6 +284,18 @@ export class GameWorld {
       this.spawnUnit('rival_moleman', es.x - 10, es.z - 4);
       this.spawnUnit('rival_drifter', es.x - 7, es.z - 7);
     }
+
+    // Player 2 / AI (Northeast) mirrored compound: gates on South & West walls facing the center of the map
+    buildFenceCompound('ENEMY', {
+      minX: 72.5 - 16 * 2.18,
+      minZ: -33.2 - 18 * 2.18,
+      cols: 16,
+      rows: 18,
+      gateNorth: false,
+      gateSouth: true,
+      gateEast: false,
+      gateWest: true,
+    });
 
     // 4. Cleanly Parked Smashable Abandoned Scrap Cars along mid-map street curbs (zero confusing dog camps or scattered trash!)
     const destructibleSpots = [
@@ -305,6 +334,28 @@ export class GameWorld {
           npc.homeX = sp.x;
           npc.homeZ = sp.z;
         }
+      }
+    }
+
+    // 6. Map-Specific Neutral Creep Camps & Guarded Upgrade Stashes (makes Skid Row, Tenderloin & El Monte each play differently!)
+    for (const camp of this.mapConfig.creepCamps || []) {
+      for (const uSpec of camp.units || []) {
+        const ux = camp.x + (uSpec.dx || 0);
+        const uz = camp.z + (uSpec.dz || 0);
+        if (this.terrain.getHeight(ux, uz) <= this.mapConfig.waterLevel + 0.35) continue;
+        const npc = this.spawnUnit(uSpec.type, ux, uz, 'NEUTRAL');
+        if (npc) {
+          npc.homeX = ux;
+          npc.homeZ = uz;
+        }
+      }
+      for (const lSpec of camp.loot || []) {
+        const item = ITEMS[lSpec.itemId];
+        if (!item) continue;
+        const lx = camp.x + (lSpec.dx || 0);
+        const lz = camp.z + (lSpec.dz || 0);
+        if (this.terrain.getHeight(lx, lz) <= this.mapConfig.waterLevel + 0.35) continue;
+        this.spawnItemDrop(item, lx, lz);
       }
     }
 
@@ -355,6 +406,8 @@ export class GameWorld {
       swingTimer: 0,
       stunTimer: 0,
       hasteTimer: 0,
+      frenzyTimer: 0,
+      frenzyBonusDmg: 0,
       autoHealTimer: 0,
       // Worker state
       carryType: null,
@@ -1287,6 +1340,61 @@ export class GameWorld {
       this.spawnFloatingText(hero.x, hero.y + 3.0, hero.z, '👟 TURBO HASTE!', '#60f0ff');
       sound.spellCast();
     }
+    if (item.frenzyDuration) {
+      hero.frenzyTimer = Math.max(hero.frenzyTimer || 0, item.frenzyDuration);
+      hero.frenzyBonusDmg = Math.max(hero.frenzyBonusDmg || 0, item.frenzyDamage || 15);
+      hero.hasteTimer = Math.max(hero.hasteTimer || 0, item.frenzyDuration);
+      if (item.selfDamage && hero.hp > item.selfDamage + 15) {
+        hero.hp -= item.selfDamage;
+      }
+      this.spawnPillarVFX(hero.x, hero.z, item.vfxColor || 0xe879f9, 0.7);
+      this.spawnRingVFX(hero.x, hero.z, 5.5, item.vfxColor || 0xe879f9, 0.55);
+      this.spawnFloatingText(hero.x, hero.y + 3.2, hero.z, item.banner || '💊 FRENZY!', '#f0abfc');
+      sound.spellCast();
+    }
+    if (item.aoeDamage) {
+      const r = item.aoeRadius || 8;
+      this.spawnRingVFX(hero.x, hero.z, r, item.vfxColor || 0x84cc16, 0.65);
+      for (const u of this.units) {
+        if (u.alive && u.faction !== hero.faction && Math.hypot(u.x - hero.x, u.z - hero.z) <= r) {
+          this.damageEntity(u, item.aoeDamage, hero);
+          if (item.aoeStun && u.alive) {
+            u.stunTimer = Math.max(u.stunTimer || 0, item.aoeStun);
+          }
+        }
+      }
+      this.spawnFloatingText(hero.x, hero.y + 3.3, hero.z, item.banner || `${item.icon} BOOM!`, '#bef264');
+      sound.explosion();
+    }
+    if (item.aoeHeal) {
+      const r = item.aoeRadius || 10;
+      this.spawnRingVFX(hero.x, hero.z, r, item.vfxColor || 0x5eead4, 0.65);
+      for (const u of this.units) {
+        if (u.alive && u.faction === hero.faction && Math.hypot(u.x - hero.x, u.z - hero.z) <= r) {
+          u.hp = Math.min(u.maxHp, u.hp + item.aoeHeal);
+          if (item.aoeMana && u.maxMana > 0) {
+            u.mana = Math.min(u.maxMana, u.mana + item.aoeMana);
+          }
+        }
+      }
+      this.spawnFloatingText(hero.x, hero.y + 3.2, hero.z, item.banner || `${item.icon} +${item.aoeHeal} HP!`, '#5eead4');
+      sound.spellCast();
+    }
+    if (item.bonusGold || item.bonusLumber) {
+      const res = this.resources[hero.faction];
+      if (res) {
+        if (item.bonusGold) res.gold += item.bonusGold;
+        if (item.bonusLumber) res.lumber += item.bonusLumber;
+      }
+      this.spawnPillarVFX(hero.x, hero.z, item.vfxColor || 0xfacc15, 0.65);
+      this.spawnFloatingText(hero.x, hero.y + 3.2, hero.z, item.banner || `🎟️ +${item.bonusGold || 0} CANS!`, '#fde047');
+      sound.gold();
+    }
+    if (item.isDud) {
+      this.spawnRingVFX(hero.x, hero.z, 3.5, item.vfxColor || 0xef4444, 0.5);
+      this.spawnFloatingText(hero.x, hero.y + 3.2, hero.z, item.banner || '🎫 NOT A WINNER! $0!', '#f87171');
+      sound.alert();
+    }
 
     hero.inventory[slotIndex] = null;
     return true;
@@ -1303,6 +1411,8 @@ export class GameWorld {
       if (item.bonusHp) bonusHp += item.bonusHp;
       if (item.bonusArmor) bonusArmor += item.bonusArmor;
       if (item.bonusDamage) bonusDmg += item.bonusDamage;
+      if (item.bonusSpeed) bonusSpeed += item.bonusSpeed;
+      if (item.selfRegen) selfRegen += item.selfRegen;
     }
     // Apply Character Passive Skill stat bonuses!
     for (const sid of hero.type.spells || []) {
@@ -1404,6 +1514,9 @@ export class GameWorld {
 
   damageEntity(target, rawDamage, attacker) {
     if (!target.alive) return;
+    if (attacker && attacker.frenzyTimer > 0 && attacker.frenzyBonusDmg) {
+      rawDamage += attacker.frenzyBonusDmg;
+    }
     // Check nearby Hero Passive Aura bonus armor (works across all 5 Roommate Heroes' bespoke passive auras!)
     let bonusArmor = 0;
     if (target.kind === 'unit') {
@@ -1562,9 +1675,12 @@ export class GameWorld {
         }
       }
       if (entity.type.dropsItem) {
-        const pool = Object.values(ITEMS);
+        const pool =
+          entity.type.lootPool && entity.type.lootPool.length > 0
+            ? entity.type.lootPool.map((id) => ITEMS[id]).filter(Boolean)
+            : Object.values(ITEMS);
         const item = pool[Math.floor(Math.random() * pool.length)];
-        this.spawnItemDrop(item, entity.x, entity.z);
+        if (item) this.spawnItemDrop(item, entity.x, entity.z);
       }
     }
 
@@ -1590,7 +1706,9 @@ export class GameWorld {
       mesh,
       alive: true,
     });
-    this.spawnFloatingText(x, y + 2.2, z, `${item.icon} ${item.name} dropped!`, '#ffd854');
+    if (!this._initializingMap) {
+      this.spawnFloatingText(x, y + 2.2, z, `${item.icon} ${item.name} dropped!`, '#ffd854');
+    }
   }
 
   spawnSelectionPop(entity) {
@@ -2237,6 +2355,8 @@ export class GameWorld {
             if (spawned) {
               if (spawned.type.isHero) {
                 spawned.inventory[0] = ITEMS.street_tacos;
+                spawned.inventory[1] = ITEMS.mystery_baggie;
+                this.recalcHeroItemBonuses(spawned);
               }
               // Classic WC3 Resource Rally Point: newly trained Can Collectors auto-harvest Cans or Newspapers!
               if (spawned.type.isWorker && b.rallyTarget) {
@@ -2453,6 +2573,10 @@ export class GameWorld {
       u.flinchTimer = Math.max(0, (u.flinchTimer || 0) - dt);
       u.castAnimTimer = Math.max(0, (u.castAnimTimer || 0) - dt);
       u.hasteTimer = Math.max(0, u.hasteTimer - dt);
+      if (u.frenzyTimer > 0) {
+        u.frenzyTimer = Math.max(0, u.frenzyTimer - dt);
+        if (u.frenzyTimer === 0) u.frenzyBonusDmg = 0;
+      }
       if (u.type.isHero || u.maxMana > 0) {
         if (u.type.isHero) {
           for (const sid of Object.keys(u.spellCooldowns)) {

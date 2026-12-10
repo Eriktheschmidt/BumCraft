@@ -632,83 +632,235 @@ export class TerrainSystem {
       this.group.add(sfSignPost);
 
     } else if (style === 'skid_row') {
-      // === SKID ROW, LA: Weathered Downtown LA Concrete Warehouses, Boarded Lofts, Neat Sidewalk Tent Rows & I-10 Freeway ===
-      const whMat = new THREE.MeshStandardMaterial({ map: tex.facadeSkidRow, roughness: 0.88 });
+      // === SKID ROW / DOWNTOWN LA: 8 Iconic Los Angeles Landmarks + I-10 Freeway ===
       const concSideMat = new THREE.MeshStandardMaterial({ color: 0x8e887d, map: tex.stucco, roughness: 0.9 });
       const loftBrickMat = new THREE.MeshStandardMaterial({ color: 0x7e4d3f, map: tex.brick, bumpMap: tex.brickBump, bumpScale: 0.1, roughness: 0.88 });
-      const tentColors = [0x2563eb, 0xdc2626, 0x16a34a, 0xea580c, 0x7c3aed];
+      const windowGlowMat = new THREE.MeshStandardMaterial({ color: 0xfff3c4, emissive: 0xfde68a, emissiveIntensity: 0.45, roughness: 0.25 });
 
-      const makeLAWarehouse = (withTents = true, tentOffset = 0) => {
-        const g = new THREE.Group();
-        const w = 7.2, h = 4.8, d = 5.4;
-        const body = new THREE.Mesh(
-          new THREE.BoxGeometry(w, h, d),
-          [concSideMat, concSideMat, roofTarMat, roofTarMat, whMat, concSideMat]
-        );
-        body.position.y = h * 0.5;
-        const parapet = new THREE.Mesh(new THREE.BoxGeometry(w + 0.2, 0.36, d + 0.2), parapetMat);
-        parapet.position.y = h + 0.14;
-        // Slanted corrugated sheet-metal loading-dock awning
-        const dockAwning = new THREE.Mesh(new THREE.BoxGeometry(w - 0.6, 0.14, 1.35), rustMetalMat);
-        dockAwning.position.set(0, 2.75, d * 0.5 + 0.62);
-        dockAwning.rotation.x = 0.22;
-        // Concrete loading dock platform
-        const dock = new THREE.Mesh(new THREE.BoxGeometry(w - 0.4, 0.45, 0.9), parapetMat);
-        dock.position.set(0, 0.22, d * 0.5 + 0.42);
-        // Rooftop industrial HVAC & vent ducts
-        const hvac1 = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.72, 1.3), hvacMat);
-        hvac1.position.set(-1.6, h + 0.52, -0.5);
-        const hvac2 = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.55, 1.0), hvacMat);
-        hvac2.position.set(1.8, h + 0.44, 0.6);
-        g.add(body, parapet, dockAwning, dock, hvac1, hvac2);
-
-        // Neat sidewalk tents tucked cleanly against the warehouse outer wall (unmistakably Skid Row!)
-        if (withTents) {
-          [-1.5, 1.5].forEach((tx, ti) => {
-            const tent = new THREE.Mesh(
-              new THREE.ConeGeometry(1.05, 1.15, 4),
-              new THREE.MeshStandardMaterial({ color: tentColors[(tentOffset + ti) % tentColors.length], roughness: 0.8 })
-            );
-            tent.position.set(tx, 0.58, -d * 0.5 - 1.05);
-            tent.rotation.y = Math.PI / 4;
-            tent.scale.set(1.2, 0.9, 0.9);
-            g.add(tent);
-          });
+      const makeLASignMat = (title, subtitle, bg, fg, border = '#ffffff') => {
+        const c = document.createElement('canvas');
+        c.width = 512;
+        c.height = 192;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = bg;
+        ctx.fillRect(0, 0, c.width, c.height);
+        ctx.strokeStyle = border;
+        ctx.lineWidth = 10;
+        ctx.strokeRect(8, 8, c.width - 16, c.height - 16);
+        ctx.fillStyle = fg;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.font = '900 54px Impact, Arial Black, sans-serif';
+        ctx.fillText(title, c.width / 2, subtitle ? 76 : 96, c.width - 36);
+        if (subtitle) {
+          ctx.font = '700 26px Arial, sans-serif';
+          ctx.fillText(subtitle, c.width / 2, 140, c.width - 36);
         }
-        return g;
+        const t = new THREE.CanvasTexture(c);
+        t.colorSpace = THREE.SRGBColorSpace;
+        return new THREE.MeshStandardMaterial({
+          map: t,
+          emissive: 0xffffff,
+          emissiveMap: t,
+          emissiveIntensity: 0.28,
+          roughness: 0.35,
+        });
       };
 
-      const makeSkidRowLoft = () => {
+      // 1. KING TACO #2 — Iconic LA yellow & red taqueria
+      const makeKingTaco = () => {
         const g = new THREE.Group();
-        const w = 5.8, h = 6.2, d = 4.8;
-        const body = new THREE.Mesh(
-          new THREE.BoxGeometry(w, h, d),
-          [loftBrickMat, loftBrickMat, roofTarMat, roofTarMat, whMat, loftBrickMat]
-        );
+        const w = 6.8, h = 4.0, d = 5.0;
+        const yellowMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, map: tex.stucco, roughness: 0.78 });
+        const redMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.6 });
+        const body = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), yellowMat);
         body.position.y = h * 0.5;
-        const cap = new THREE.Mesh(new THREE.BoxGeometry(w + 0.28, 0.35, d + 0.28), parapetMat);
-        cap.position.y = h + 0.14;
-        // Boarded-up ground window planks on side wall
-        const board = new THREE.Mesh(new THREE.BoxGeometry(0.12, 1.45, 2.2), boardMat);
-        board.position.set(w * 0.5 + 0.05, 1.35, 0);
-        // Subtle weathered graffiti tag panel integrated right into side wall
-        const tag = new THREE.Mesh(new THREE.BoxGeometry(0.08, 1.7, 3.2), graffitiMat);
-        tag.position.set(-w * 0.5 - 0.04, 1.45, 0);
-        const tank = new THREE.Mesh(new THREE.CylinderGeometry(0.68, 0.72, 1.3, 10), woodTankMat);
-        tank.position.set(1.2, h + 0.9, -0.6);
-        g.add(body, cap, board, tag, tank);
+        const stripe = new THREE.Mesh(new THREE.BoxGeometry(w + 0.14, 0.72, d + 0.14), redMat);
+        stripe.position.y = h - 0.35;
+        const awning = new THREE.Mesh(new THREE.BoxGeometry(w - 0.4, 0.16, 1.3), redMat);
+        awning.position.set(0, 2.45, d * 0.5 + 0.58);
+        awning.rotation.x = 0.22;
+        const win = new THREE.Mesh(new THREE.BoxGeometry(3.8, 1.35, 0.12), windowGlowMat);
+        win.position.set(0, 1.55, d * 0.5 + 0.04);
+        const sign = new THREE.Mesh(
+          new THREE.BoxGeometry(5.2, 1.85, 0.32),
+          makeLASignMat('KING TACO', 'LOS ANGELES · EST. 1974', '#dc2626', '#fde047', '#fef08a')
+        );
+        sign.position.set(0, h + 1.05, 0.4);
+        g.add(body, stripe, awning, win, sign);
         return g;
       };
 
-      // Cleanly aligned Skid Row Downtown LA Warehouse Blocks
-      addCityBuilding(-28, 68, Math.PI, () => makeLAWarehouse(true, 0), 4.2);
-      addCityBuilding(-70, 22, Math.PI / 2, () => makeSkidRowLoft(), 3.6);
-      addCityBuilding(-24, -14, 0, () => makeLAWarehouse(true, 2), 4.2);
-      addCityBuilding(24, 14, Math.PI, () => makeLAWarehouse(true, 4), 4.2);
-      addCityBuilding(-14, 34, -Math.PI / 2, () => makeSkidRowLoft(), 3.6);
-      addCityBuilding(14, -34, Math.PI / 2, () => makeSkidRowLoft(), 3.6);
-      addCityBuilding(28, -68, 0, () => makeLAWarehouse(true, 1), 4.2);
-      addCityBuilding(70, -22, -Math.PI / 2, () => makeSkidRowLoft(), 3.6);
+      // 2. RANDY'S DONUTS — Classic LA stand with GIANT 3D glazed rooftop donut!
+      const makeRandysDonuts = () => {
+        const g = new THREE.Group();
+        const w = 5.8, h = 3.8, d = 4.8;
+        const creamMat = new THREE.MeshStandardMaterial({ color: 0xfef3c7, map: tex.stucco, roughness: 0.8 });
+        const redMat = new THREE.MeshStandardMaterial({ color: 0xe11d48, roughness: 0.55 });
+        const donutMat = new THREE.MeshStandardMaterial({ color: 0x92400e, roughness: 0.45 });
+        const body = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), creamMat);
+        body.position.y = h * 0.5;
+        const roofTrim = new THREE.Mesh(new THREE.BoxGeometry(w + 0.35, 0.45, d + 0.35), redMat);
+        roofTrim.position.y = h + 0.12;
+        const win = new THREE.Mesh(new THREE.BoxGeometry(3.6, 1.4, 0.12), windowGlowMat);
+        win.position.set(0, 1.6, d * 0.5 + 0.04);
+        const donut = new THREE.Mesh(new THREE.TorusGeometry(1.75, 0.62, 14, 24), donutMat);
+        donut.position.set(0, h + 2.35, 0);
+        const sign = new THREE.Mesh(
+          new THREE.BoxGeometry(4.8, 1.45, 0.25),
+          makeLASignMat("RANDY'S DONUTS", 'OPEN 24 HOURS', '#ffffff', '#dc2626', '#dc2626')
+        );
+        sign.position.set(0, h + 0.72, d * 0.5 + 0.14);
+        g.add(body, roofTrim, win, donut, sign);
+        return g;
+      };
+
+      // 3. PHILIPPE THE ORIGINAL — Historic DTLA brick French Dip landmark
+      const makePhilippe = () => {
+        const g = new THREE.Group();
+        const w = 7.0, h = 4.6, d = 5.2;
+        const greenMat = new THREE.MeshStandardMaterial({ color: 0x166534, roughness: 0.68 });
+        const body = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), loftBrickMat);
+        body.position.y = h * 0.5;
+        const cap = new THREE.Mesh(new THREE.BoxGeometry(w + 0.26, 0.36, d + 0.26), parapetMat);
+        cap.position.y = h + 0.14;
+        const awning = new THREE.Mesh(new THREE.BoxGeometry(w - 0.5, 0.22, 1.4), greenMat);
+        awning.position.set(0, 2.55, d * 0.5 + 0.65);
+        awning.rotation.x = 0.2;
+        const win = new THREE.Mesh(new THREE.BoxGeometry(4.6, 1.4, 0.12), windowGlowMat);
+        win.position.set(0, 1.5, d * 0.5 + 0.04);
+        const sign = new THREE.Mesh(
+          new THREE.BoxGeometry(5.6, 1.7, 0.3),
+          makeLASignMat('PHILIPPE', 'THE ORIGINAL · FRENCH DIP 1908', '#14532d', '#fef9c3', '#facc15')
+        );
+        sign.position.set(0, h + 0.95, 0.2);
+        g.add(body, cap, awning, win, sign);
+        return g;
+      };
+
+      // 4. HOTEL CECIL — Infamous DTLA Main St. brick tower with vertical neon blade sign
+      const makeHotelCecil = () => {
+        const g = new THREE.Group();
+        const w = 5.8, h = 7.2, d = 5.0;
+        const body = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), loftBrickMat);
+        body.position.y = h * 0.5;
+        const cap = new THREE.Mesh(new THREE.BoxGeometry(w + 0.3, 0.38, d + 0.3), parapetMat);
+        cap.position.y = h + 0.15;
+        for (let row = 0; row < 3; row++) {
+          for (let col = -1; col <= 1; col++) {
+            const win = new THREE.Mesh(new THREE.BoxGeometry(0.85, 1.0, 0.1), windowGlowMat);
+            win.position.set(col * 1.6, 2.2 + row * 1.65, d * 0.5 + 0.04);
+            g.add(win);
+          }
+        }
+        const tank = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 0.74, 1.35, 10), woodTankMat);
+        tank.position.set(1.2, h + 0.9, -0.6);
+        const sign = new THREE.Mesh(
+          new THREE.BoxGeometry(5.0, 1.65, 0.32),
+          makeLASignMat('HOTEL CECIL', 'MAIN ST · DOWNTOWN LA', '#111827', '#f87171', '#fca5a5')
+        );
+        sign.position.set(0, h + 1.0, d * 0.5 - 0.15);
+        g.add(body, cap, tank, sign);
+        return g;
+      };
+
+      // 5. SOUPLANTATION — Legendary SoCal Soup, Salad & Muffin Buffet (R.I.P.)
+      const makeSouplantation = () => {
+        const g = new THREE.Group();
+        const w = 6.8, h = 4.4, d = 5.0;
+        const stuccoCream = new THREE.MeshStandardMaterial({ color: 0xf7f3e3, map: tex.stucco, roughness: 0.8 });
+        const soupGreen = new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.65 });
+        const body = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), stuccoCream);
+        body.position.y = h * 0.5;
+        const trim = new THREE.Mesh(new THREE.BoxGeometry(w + 0.25, 0.58, d + 0.25), soupGreen);
+        trim.position.y = h + 0.14;
+        const awning = new THREE.Mesh(new THREE.BoxGeometry(w - 0.4, 0.18, 1.35), soupGreen);
+        awning.position.set(0, 2.5, d * 0.5 + 0.6);
+        awning.rotation.x = 0.2;
+        const win = new THREE.Mesh(new THREE.BoxGeometry(4.6, 1.5, 0.12), windowGlowMat);
+        win.position.set(0, 1.5, d * 0.5 + 0.04);
+        const sign = new THREE.Mesh(
+          new THREE.BoxGeometry(5.8, 1.75, 0.3),
+          makeLASignMat('SOUPLANTATION', 'FRESH SALADS · SOUPS · BAKERY', '#15803d', '#fef9c3', '#facc15')
+        );
+        sign.position.set(0, h + 1.0, 0.25);
+        g.add(body, trim, awning, win, sign);
+        return g;
+      };
+
+      // 6. PINK'S HOT DOGS — Classic bright pink & white LA hot dog stand
+      const makePinksHotDogs = () => {
+        const g = new THREE.Group();
+        const w = 6.2, h = 3.8, d = 4.6;
+        const pinkMat = new THREE.MeshStandardMaterial({ color: 0xf472b6, map: tex.stucco, roughness: 0.75 });
+        const whiteMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.72 });
+        const body = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), whiteMat);
+        body.position.y = h * 0.5;
+        const trim = new THREE.Mesh(new THREE.BoxGeometry(w + 0.18, 0.85, d + 0.18), pinkMat);
+        trim.position.y = h - 0.35;
+        const awning = new THREE.Mesh(new THREE.BoxGeometry(w - 0.4, 0.16, 1.35), pinkMat);
+        awning.position.set(0, 2.35, d * 0.5 + 0.62);
+        awning.rotation.x = 0.22;
+        const win = new THREE.Mesh(new THREE.BoxGeometry(3.8, 1.25, 0.12), windowGlowMat);
+        win.position.set(0, 1.45, d * 0.5 + 0.04);
+        const sign = new THREE.Mesh(
+          new THREE.BoxGeometry(5.2, 1.75, 0.3),
+          makeLASignMat("PINK'S HOT DOGS", 'HOLLYWOOD LEGEND · EST. 1939', '#ec4899', '#ffffff', '#fde047')
+        );
+        sign.position.set(0, h + 1.0, 0.25);
+        g.add(body, trim, awning, win, sign);
+        return g;
+      };
+
+      // 7. GRAND CENTRAL MARKET — Historic Broadway food hall arcade
+      const makeGrandCentralMarket = () => {
+        const g = new THREE.Group();
+        const w = 7.4, h = 5.0, d = 5.4;
+        const body = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), loftBrickMat);
+        body.position.y = h * 0.5;
+        const cap = new THREE.Mesh(new THREE.BoxGeometry(w + 0.25, 0.4, d + 0.25), parapetMat);
+        cap.position.y = h + 0.16;
+        const arcade = new THREE.Mesh(new THREE.BoxGeometry(5.6, 2.3, 0.14), windowGlowMat);
+        arcade.position.set(0, 1.65, d * 0.5 + 0.04);
+        const sign = new THREE.Mesh(
+          new THREE.BoxGeometry(6.4, 1.8, 0.32),
+          makeLASignMat('GRAND CENTRAL', 'MARKET · BROADWAY LA', '#18181b', '#facc15', '#ef4444')
+        );
+        sign.position.set(0, h + 1.0, 0.3);
+        g.add(body, cap, arcade, sign);
+        return g;
+      };
+
+      // 8. IN-N-OUT BURGER — White & red LA diner with iconic yellow arrow sign
+      const makeInNOut = () => {
+        const g = new THREE.Group();
+        const w = 6.8, h = 3.9, d = 5.0;
+        const whiteMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, map: tex.stucco, roughness: 0.72 });
+        const redMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.55 });
+        const body = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), whiteMat);
+        body.position.y = h * 0.5;
+        const roof = new THREE.Mesh(new THREE.BoxGeometry(w + 0.4, 0.65, d + 0.4), redMat);
+        roof.position.y = h + 0.15;
+        const win = new THREE.Mesh(new THREE.BoxGeometry(4.4, 1.4, 0.12), windowGlowMat);
+        win.position.set(0, 1.5, d * 0.5 + 0.04);
+        const sign = new THREE.Mesh(
+          new THREE.BoxGeometry(5.4, 1.75, 0.32),
+          makeLASignMat('IN-N-OUT BURGER', 'DOUBLE-DOUBLE ANIMAL STYLE', '#ffffff', '#dc2626', '#facc15')
+        );
+        sign.position.set(0, h + 1.15, 0.3);
+        g.add(body, roof, win, sign);
+        return g;
+      };
+
+      // 8 Iconic Los Angeles Landmarks around the Skid Row / Downtown LA map!
+      addCityBuilding(-28, 68, Math.PI, () => makeKingTaco(), 4.2);
+      addCityBuilding(-70, 22, Math.PI / 2, () => makeRandysDonuts(), 3.6);
+      addCityBuilding(-24, -14, 0, () => makeGrandCentralMarket(), 4.2);
+      addCityBuilding(24, 14, Math.PI, () => makePhilippe(), 4.2);
+      addCityBuilding(-14, 34, -Math.PI / 2, () => makePinksHotDogs(), 3.6);
+      addCityBuilding(14, -34, Math.PI / 2, () => makeSouplantation(), 3.6);
+      addCityBuilding(28, -68, 0, () => makeInNOut(), 4.2);
+      addCityBuilding(70, -22, -Math.PI / 2, () => makeHotelCecil(), 3.6);
 
       // Iconic Downtown LA Concrete I-10 Freeway Overpass Deck + Classic Caltrans Green Overhead Exit Sign!
       const fwyMat = new THREE.MeshStandardMaterial({ color: 0x73706a, roughness: 0.9 });

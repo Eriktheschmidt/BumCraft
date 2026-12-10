@@ -1201,17 +1201,24 @@ export function createUnitMesh(unitType, factionOverride = null, localFaction = 
 
     body.add(leftLeg, rightLeg, jacket, belt, leftArm, headPivot, weaponPivot);
   } else if (unitType.category === 'creep') {
-    if (unitType.id === 'alley_beggar' || unitType.id === 'alley_junkie') {
-      // Easy-to-farm neutral street NPCs hanging outside city buildings!
+    if (
+      unitType.id === 'alley_beggar' ||
+      unitType.id === 'alley_junkie' ||
+      unitType.id === 'scrappy_tweaker' ||
+      unitType.id === 'skid_row_king'
+    ) {
+      // Neutral street NPCs: easy sidewalk beggars/junkies + tougher scrappy center-camp tweakers & Skid Row King!
       const isBeggar = unitType.id === 'alley_beggar';
-      const coatMat = stdMat(isBeggar ? 0x6b5a45 : 0x4b5563, 0.88);
-      const pantsMat = stdMat(isBeggar ? 0x3f3b36 : 0x263242, 0.86);
-      const shoeMat = stdMat(isBeggar ? 0x292524 : 0x991b1b, 0.75);
+      const isTweaker = unitType.id === 'scrappy_tweaker';
+      const isKing = unitType.id === 'skid_row_king';
+      const coatMat = stdMat(isKing ? 0x581c87 : isTweaker ? 0x7f1d1d : isBeggar ? 0x6b5a45 : 0x4b5563, 0.88);
+      const pantsMat = stdMat(isKing ? 0x1e1b24 : isTweaker ? 0x1f2937 : isBeggar ? 0x3f3b36 : 0x263242, 0.86);
+      const shoeMat = stdMat(isKing ? 0xd97706 : isTweaker ? 0xb91c1c : isBeggar ? 0x292524 : 0x991b1b, 0.75);
       ({ leftLeg, rightLeg } = makeLegs(pantsMat, shoeMat, 0.72, 0.16, 0.12));
 
       const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.34, 0.84, 10), coatMat);
       torso.position.y = 1.12;
-      if (!isBeggar) torso.rotation.x = 0.18; // twitchy hunched forward posture for junkie!
+      if (!isBeggar && !isKing) torso.rotation.x = isTweaker ? 0.24 : 0.18; // twitchy hunched forward posture!
 
       leftArm = new THREE.Group();
       leftArm.position.set(-0.42, 1.38, 0.05);
@@ -1220,7 +1227,7 @@ export function createUnitMesh(unitType, factionOverride = null, localFaction = 
       leftArm.add(lArm);
 
       headPivot = new THREE.Group();
-      headPivot.position.set(0, 1.78, isBeggar ? 0 : 0.08);
+      headPivot.position.set(0, 1.78, isBeggar || isKing ? 0 : 0.08);
       const head = new THREE.Mesh(new THREE.SphereGeometry(0.27, 12, 12), skinMat);
       addCharacterFace(headPivot, 0.27, { skinMat, stern: !isBeggar });
       headPivot.add(head);
@@ -1244,18 +1251,39 @@ export function createUnitMesh(unitType, factionOverride = null, localFaction = 
         const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.08, 0.2, 8), stdMat(0xe2e8f0, 0.5));
         cup.position.set(0, -0.52, 0.16);
         weaponPivot.add(cup);
+      } else if (isKing) {
+        // Skid Row King: battered golden cardboard crown + ragged cape-shoulders + heavy rebar crowbar!
+        const crownMat = stdMat(0xf59e0b, 0.35, 0.65);
+        const crownBand = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.25, 0.16, 8), crownMat);
+        crownBand.position.y = 0.24;
+        headPivot.add(crownBand);
+        for (let ci = 0; ci < 5; ci++) {
+          const ang = (ci / 5) * Math.PI * 2;
+          const spike = new THREE.Mesh(new THREE.ConeGeometry(0.065, 0.18, 4), crownMat);
+          spike.position.set(Math.cos(ang) * 0.22, 0.38, Math.sin(ang) * 0.22);
+          headPivot.add(spike);
+        }
+        const rebar = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.05, 1.35, 8), stdMat(0xd97706, 0.35, 0.78));
+        rebar.position.set(0, 0.25, 0.1);
+        rebar.rotation.x = 0.32;
+        weaponPivot.add(rebar);
+        body.scale.setScalar(1.34);
       } else {
-        // Pulled-up tattered hood + bent copper pipe!
+        // Pulled-up tattered hood + bent copper/rebar pipe!
         const hood = new THREE.Mesh(
           new THREE.SphereGeometry(0.32, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.66),
-          stdMat(0x374151, 0.9)
+          stdMat(isTweaker ? 0x450a0a : 0x374151, 0.9)
         );
         hood.position.set(0, 0.04, -0.04);
         headPivot.add(hood);
-        const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.95, 7), stdMat(0xb45309, 0.4, 0.7));
+        const pipe = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.045, 0.045, isTweaker ? 1.1 : 0.95, 7),
+          stdMat(isTweaker ? 0xd97706 : 0xb45309, 0.38, 0.72)
+        );
         pipe.position.set(0, 0.18, 0.08);
         pipe.rotation.x = 0.35;
         weaponPivot.add(pipe);
+        if (isTweaker) body.scale.setScalar(1.12);
       }
       torsoPivot = torso;
       body.add(leftLeg, rightLeg, torso, leftArm, headPivot, weaponPivot);

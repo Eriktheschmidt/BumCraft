@@ -1120,12 +1120,12 @@ function startMatch(mapId = 'monrovia', heroId = 'jason_schmidt', netOpts = {}) 
   if (idleWorker) input.setSelection([idleWorker]);
 
   sound.horn();
-  hud.pushAlert(
-    world.isMultiplayer
-      ? `2-Player PvP on ${mapConfig.name}! You control the ${world.localFaction === 'ENEMY' ? 'Northeast Crimson' : 'Southwest Blue'} 7-Eleven!`
-      : `Welcome to ${mapConfig.name}! Press B to build KFC / Taco Bell Farms (F), Homeless Shelter (B), Roommate House (A), Pawn Shop (L), Flaming Trash Can (T), or click-drag Fence (W)!`,
-    'gold'
-  );
+  if (world.isMultiplayer) {
+    hud.pushAlert(
+      `2-Player PvP on ${mapConfig.name}! You control the ${world.localFaction === 'ENEMY' ? 'Northeast Crimson' : 'Southwest Blue'} 7-Eleven!`,
+      'gold'
+    );
+  }
   hud.markDirty();
 }
 

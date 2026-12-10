@@ -23,7 +23,60 @@ class SoundEngine {
     }
   }
 
-  speak(text, { pitch = 1.0, rate = 1.05, volume = 0.85, force = false } = {}) {
+  _selectVoice(voiceSlot = 0, preferFemale = false) {
+    const all = this.voices || [];
+    if (all.length === 0) return null;
+    const en = all.filter((v) => /^en([-_]|$)/i.test(v.lang));
+    const pool = en.length > 0 ? en : all;
+
+    const femaleRe = /\b(female|zira|samantha|victoria|karen|moira|tessa|fiona|kate|serena|allison|ava|susan|hazel|aria|jenny|ana|michelle|emma|sonia|libby|maisie|natasha|clara|sara|elena|cora|monica|heather|linda|catherine)\b/i;
+    const maleRe = /\b(male|david|mark|daniel|alex|fred|aaron|arthur|oliver|gordon|guy|andrew|brian|christopher|eric|roger|steffan|ryan|thomas|william|liam|connor|james|mitchell|george|martin|tom|reed|rocko|grandpa|eddy|richard|sean)\b/i;
+    const naturalRe = /natural|neural|online|enhanced|premium|wavenet|studio/i;
+    const roboticRe = /compact|espeak|festival|robot|zira|david|mark|hazel|george|susan/i;
+
+    const score = (v) => {
+      let s = 0;
+      const name = v.name || '';
+      if (naturalRe.test(name)) s += 55;
+      if (/google/i.test(name)) s += 35;
+      if (/en[-_]US/i.test(v.lang)) s += 10;
+      else if (/en[-_](GB|AU|CA)/i.test(v.lang)) s += 6;
+      if (roboticRe.test(name)) s -= 25;
+      if (preferFemale) {
+        if (femaleRe.test(name)) s += 40;
+        else if (maleRe.test(name)) s -= 30;
+      } else {
+        if (maleRe.test(name)) s += 40;
+        else if (femaleRe.test(name)) s -= 45;
+      }
+      return s;
+    };
+
+    const ranked = [...pool].sort((a, b) => score(b) - score(a));
+    const topScore = score(ranked[0]);
+    // Keep top-tier voices within 20 points of the best so we don't fall back to robotic voices just to rotate slots
+    const topTier = ranked.filter((v) => score(v) >= topScore - 20);
+    const slot = Math.abs(Math.floor(voiceSlot || 0)) % topTier.length;
+    return topTier[slot] || ranked[0];
+  }
+
+  _normalizeSpeechText(text) {
+    let t = String(text || '')
+      .replace(/\bA{3,}H+!*/gi, 'Ugh!')
+      .replace(/\bA{3,}RGH!*/gi, 'Argh!')
+      .replace(/\bN+O{3,}!*/gi, 'No!')
+      .replace(/\bSHEE+SH\b/gi, 'Sheesh');
+    // Convert ALL-CAPS shouting to natural sentence case so browser TTS doesn't spell out words or sound robotic
+    const letters = t.replace(/[^A-Za-z]/g, '');
+    const uppers = t.replace(/[^A-Z]/g, '');
+    if (letters.length > 6 && uppers.length / letters.length > 0.72) {
+      t = t.toLowerCase().replace(/(^\s*|[.!?]\s+)([a-z])/g, (_, sep, ch) => sep + ch.toUpperCase());
+      t = t.replace(/\bi\b/g, 'I').replace(/\b(kfc|bart|faa|gpu|pc|it)\b/gi, (m) => m.toUpperCase());
+    }
+    return t;
+  }
+
+  speak(text, { pitch = 0.82, rate = 0.96, volume = 0.85, voiceSlot = 0, preferFemale = false, force = false } = {}) {
     if (this.muted || !this.voiceEnabled) return;
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
     if (!this.voices || this.voices.length === 0) {
@@ -36,12 +89,12 @@ class SoundEngine {
 
     try {
       if (force) window.speechSynthesis.cancel();
-      const utter = new SpeechSynthesisUtterance(text);
-      utter.pitch = Math.max(0.1, Math.min(2.0, pitch));
-      utter.rate = Math.max(0.5, Math.min(2.0, rate));
+      const utter = new SpeechSynthesisUtterance(this._normalizeSpeechText(text));
+      utter.pitch = Math.max(0.35, Math.min(1.35, pitch));
+      utter.rate = Math.max(0.7, Math.min(1.25, rate));
       utter.volume = volume;
-      const eng = this.voices.find((v) => /en[-_](US|GB)/i.test(v.lang)) || this.voices[0];
-      if (eng) utter.voice = eng;
+      const chosen = this._selectVoice(voiceSlot, preferFemale);
+      if (chosen) utter.voice = chosen;
       window.speechSynthesis.speak(utter);
     } catch {}
   }
@@ -59,6 +112,11 @@ class SoundEngine {
       this.molemanGrunt(context === 'attack' ? 1.05 : 0.78);
     } else if (typeId === 'warthog' && (context === 'attack' || Math.random() < 0.45)) {
       this.warthogYell(context === 'attack' ? 1.1 : 0.85);
+    } else if (
+      (typeId === 'hustler' || typeId === 'cart_charger' || typeId === 'cardboard_prophet') &&
+      (context === 'attack' || context === 'select' || Math.random() < 0.35)
+    ) {
+      this.crustyGrunt(context === 'attack' ? 1.0 : 0.72);
     } else if (context === 'move') {
       this.order();
     } else if (context === 'attack') {
@@ -115,10 +173,10 @@ class SoundEngine {
           'THE PIGEONS WARNED ME! AAAAAH!',
         ],
       };
-      const jitterPitch = (Math.random() - 0.5) * 0.16;
+      const jitterPitch = (Math.random() - 0.5) * 0.10;
       this.speak(this.pickLine(lines[context] || lines.select), {
-        pitch: context === 'death' ? 1.48 : 1.32 + jitterPitch,
-        rate: context === 'death' ? 1.38 : 1.3 + Math.random() * 0.12,
+        pitch: context === 'death' ? 0.78 : 0.62 + jitterPitch,
+        rate: context === 'death' ? 1.04 : 0.90 + Math.random() * 0.08,
         voiceSlot: 0,
         force: context === 'ready' || context === 'death',
       });
@@ -134,8 +192,9 @@ class SoundEngine {
         death: ['AAAAAH! MY GROIN! I AM ONLY THIRTY ONE!', 'NOOO! HE TOOK MY LAST QUARTER!', 'AAAAAH! MY GLASSES ARE COOKED!'],
       };
       this.speak(this.pickLine(lines[context] || lines.select), {
-        pitch: context === 'death' ? 0.68 : 0.50,
-        rate: context === 'death' ? 0.96 : 0.80,
+        pitch: context === 'death' ? 0.66 : 0.52,
+        rate: context === 'death' ? 0.94 : 0.82,
+        voiceSlot: 1,
         force: context === 'ready' || context === 'death',
       });
       return;
@@ -150,8 +209,9 @@ class SoundEngine {
         death: ['AAAAAH! JUST THROW ME IN THE BURN BARREL!', 'NOOO! MY SPARE CHANGE WAS IN THAT BAG!', 'AAAARGH! THE TRASH MAN IS COOKED!'],
       };
       this.speak(this.pickLine(lines[context] || lines.select), {
-        pitch: context === 'death' ? 0.72 : 0.60,
-        rate: context === 'death' ? 1.28 : 1.22,
+        pitch: context === 'death' ? 0.68 : 0.56,
+        rate: context === 'death' ? 1.08 : 1.02,
+        voiceSlot: 2,
         force: context === 'ready' || context === 'death',
       });
       return;
@@ -166,8 +226,8 @@ class SoundEngine {
         death: ['AAAAAH! MY SHOPPING CART FLIPPED!', 'NOOO! MY CANS ARE EVERYWHERE!'],
       };
       this.speak(this.pickLine(lines[context] || lines.select), {
-        pitch: context === 'death' ? 1.06 : 0.92,
-        rate: 1.14,
+        pitch: context === 'death' ? 0.84 : 0.72,
+        rate: 0.96,
         voiceSlot: 3,
         force: context === 'ready' || context === 'death',
       });
@@ -183,8 +243,8 @@ class SoundEngine {
         death: ['AAAAAH! THE PROPHECY WAS RIGHT!', 'NOOO! NOT MY TINFOIL HAT!'],
       };
       this.speak(this.pickLine(lines[context] || lines.select), {
-        pitch: context === 'death' ? 0.88 : 0.78,
-        rate: 0.92,
+        pitch: context === 'death' ? 0.74 : 0.64,
+        rate: 0.88,
         voiceSlot: 4,
         force: context === 'ready' || context === 'death',
       });
@@ -200,22 +260,22 @@ class SoundEngine {
         death: ['AAAAAH! MY CLIPBOARD! SOMEBODY HIT ME WITH THE NARCAN!', 'NOOO! MY CASE FILES ARE COOKED!'],
       };
       this.speak(this.pickLine(lines[context] || lines.select), {
-        pitch: context === 'death' ? 1.2 : 1.08,
-        rate: 1.06,
-        voiceSlot: 5,
+        pitch: context === 'death' ? 1.06 : 0.98,
+        rate: 0.98,
+        voiceSlot: 0,
         preferFemale: true,
         force: context === 'ready' || context === 'death',
       });
       return;
     }
 
-    // Your 5 Custom Friend Heroes — each with their own distinct voice slot, pacing, and character SFX cue!
+    // Your 5 Custom Friend Heroes — each with their own distinct voice slot, natural lower pitch, and pacing!
     const heroPitches = {
-      jason_schmidt: { pitch: 0.88, rate: 0.96, voiceSlot: 0 },
-      andrew_holcomb: { pitch: 1.04, rate: 1.06, voiceSlot: 1 },
-      matt_kelly: { pitch: 0.78, rate: 1.0, voiceSlot: 2 },
-      dan_biggle: { pitch: 1.16, rate: 1.14, voiceSlot: 3 },
-      tyler_pitterle: { pitch: 0.95, rate: 1.09, voiceSlot: 4 },
+      jason_schmidt: { pitch: 0.78, rate: 0.92, voiceSlot: 0 },
+      andrew_holcomb: { pitch: 0.88, rate: 0.98, voiceSlot: 1 },
+      matt_kelly: { pitch: 0.72, rate: 0.94, voiceSlot: 2 },
+      dan_biggle: { pitch: 0.94, rate: 1.02, voiceSlot: 3 },
+      tyler_pitterle: { pitch: 0.84, rate: 1.0, voiceSlot: 4 },
     };
     if (typeId === 'andrew_holcomb') {
       const shortCity = mapName.split(',')[0];
@@ -357,7 +417,7 @@ class SoundEngine {
         'AAAAAH! TELL MY MOM I TRIED!',
         'AAAARGH! I AM DONE FOR REAL FOR REAL!',
       ];
-      this.speak(this.pickLine(lines), { pitch: 0.78 + Math.random() * 0.4, rate: 1.15, force: false });
+      this.speak(this.pickLine(lines), { pitch: 0.62 + Math.random() * 0.24, rate: 0.98, voiceSlot: Math.floor(Math.random() * 4), force: false });
     }
   }
 
@@ -398,6 +458,52 @@ class SoundEngine {
     gain.connect(ctx.destination);
     src.start(now);
     src.stop(now + duration);
+  }
+
+  // Gravelly, raspy, crusty bum throat-grunt / smoker's rasp for Can Collectors & street units
+  crustyGrunt(intensity = 1) {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const nowMs = performance.now();
+    if (nowMs - this.lastVoiceTime < 260) return;
+    this.lastVoiceTime = nowMs;
+
+    const now = ctx.currentTime;
+    const dur = 0.16 + Math.random() * 0.10;
+    const base = 76 + Math.random() * 22;
+
+    const osc = ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(base * 1.08, now);
+    osc.frequency.exponentialRampToValueAtTime(base * 0.74, now + dur);
+
+    // Vocal-fry rattle LFO
+    const fry = ctx.createOscillator();
+    const fryGain = ctx.createGain();
+    fry.frequency.setValueAtTime(34 + Math.random() * 14, now);
+    fryGain.gain.setValueAtTime(14, now);
+    fry.connect(fryGain);
+    fryGain.connect(osc.frequency);
+
+    const formant = ctx.createBiquadFilter();
+    formant.type = 'bandpass';
+    formant.frequency.setValueAtTime(420 + Math.random() * 140, now);
+    formant.Q.setValueAtTime(2.6, now);
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.065 * intensity, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+    osc.connect(formant);
+    formant.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    fry.start(now);
+    osc.stop(now + dur);
+    fry.stop(now + dur);
+
+    // Raspy smoker's breath grit
+    this.noiseBurst(dur * 0.8, 560, 3.2, 0.032 * intensity, 0.015);
   }
 
   // Gross, wheezy, phlegmy old-man grunt for Hans Moleman!
