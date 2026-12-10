@@ -741,7 +741,7 @@ export class GameWorld {
     });
     if (building.faction === 'PLAYER') {
       this.spawnFloatingText(building.x, building.y + 3.0, building.z, '🚪 GATE BUILT!', '#fde047');
-      this.notify('Fence upgraded to Auto-Opening Gate! (Press L to lock shut)', 'gold', building);
+      this.notify('🚪 Gate Built', 'build', building);
     }
     return true;
   }
@@ -2216,7 +2216,8 @@ export class GameWorld {
     }
     for (const b of this.buildings) {
       if (!b.alive) continue;
-      b.mesh.visible = b.faction === mine || this.terrain.isExplored(b.x, b.z);
+      // Keep base structures, store signs & graphics visible when panning over enemy territory (units stay hidden in fog!)
+      b.mesh.visible = true;
     }
     for (const drop of this.itemDrops) {
       if (drop.alive) drop.mesh.visible = this.terrain.isVisible(drop.x, drop.z);
@@ -2394,7 +2395,7 @@ export class GameWorld {
                 else if (spawned.type.isHero) sound.levelUp();
                 else sound.unitReady();
                 sound.playUnitVoice(spawned, 'ready', this.mapConfig.name);
-                this.notify(`${spawned.type.name} ready!`, spawned.type.isHero ? 'gold' : 'info', spawned);
+                this.notify(`${spawned.type.icon || '✓'} ${spawned.type.name}`, spawned.type.isHero ? 'gold' : 'build', spawned);
               }
             }
           } else if (cur.kind === 'upgrade') {
@@ -2435,7 +2436,7 @@ export class GameWorld {
 
             if (b.faction === this.localFaction && upg) {
               sound.levelUp();
-              this.notify(`${upg.icon} ${upg.name} Lv.${nextLvl} complete!`, 'gold', b);
+              this.notify(`${upg.icon} ${upg.name} Lv.${nextLvl}`, 'build', b);
             }
           }
         }
@@ -2888,7 +2889,7 @@ export class GameWorld {
                   else if (b.typeId === 'street_wall') sound.wallClank();
                   else sound.buildComplete();
                   if (this.callbacks.onShake) this.callbacks.onShake(0.16);
-                  this.notify(`${b.type.name} complete!`, 'gold', b);
+                  this.notify(`${b.type.icon || '🏗️'} ${b.type.name}`, 'build', b);
                 }
                 // Auto-resume building any remaining unfinished Fence or Structure nearby!
                 if (u.orderQueue.length === 0) {

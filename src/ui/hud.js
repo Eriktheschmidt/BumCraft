@@ -222,12 +222,17 @@ export class HUDController {
 
   pushAlert(text, type = 'info') {
     const feed = document.getElementById('alert-feed');
+    if (!feed) return;
     const div = document.createElement('div');
     div.className = `alert-msg ${type}`;
     div.textContent = text;
     feed.appendChild(div);
-    while (feed.children.length > 4) feed.firstChild.remove();
-    setTimeout(() => div.remove(), 5200);
+    while (feed.children.length > 2) feed.firstChild.remove();
+    const ttl = type === 'build' || type === 'info' ? 1650 : 2500;
+    setTimeout(() => {
+      div.classList.add('leaving');
+      setTimeout(() => div.remove(), 220);
+    }, ttl);
   }
 
   showGameOver(result) {

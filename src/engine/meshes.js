@@ -2011,18 +2011,29 @@ export function createBuildingMesh(bType, factionOverride = null, localFaction =
     root.userData.fenceBarbArms = [barbArmL, barbArmR];
     root.userData.fenceCurb = curb;
   } else if (bType.id === 'rival_bar') {
-    const walls = new THREE.Mesh(new THREE.BoxGeometry(s * 1.38, 2.55, s * 1.22), brickMat);
-    walls.position.y = 1.28;
-    const roof = new THREE.Mesh(new THREE.BoxGeometry(s * 1.45, 0.4, s * 1.3), roofMat);
-    roof.position.y = 2.68;
-    const neonSign = new THREE.Mesh(
-      new THREE.BoxGeometry(s * 0.98, 0.85, 0.26),
-      stdMat(0xff4545, 0.2, 0.2, 0xff2222, 1.55)
-    );
-    neonSign.position.set(0, 3.25, s * 0.48);
-    const awning = new THREE.Mesh(new THREE.BoxGeometry(s * 1.24, 0.36, 0.92), accentMat);
-    awning.position.set(0, 1.88, s * 0.74);
-    body.add(walls, roof, neonSign, awning);
+    // Detailed Rival Dive Bar & Street Barracks (storefront windows, double doors, awning & backlit billboard!)
+    const walls = new THREE.Mesh(new THREE.BoxGeometry(s * 1.4, 2.6, s * 1.24), brickMat);
+    walls.position.y = 1.3;
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(s * 1.48, 0.36, s * 1.32), roofMat);
+    roof.position.y = 2.72;
+    const trimBand = new THREE.Mesh(new THREE.BoxGeometry(s * 1.5, 0.24, s * 1.34), teamMat);
+    trimBand.position.y = 2.46;
+    const awning = new THREE.Mesh(new THREE.BoxGeometry(s * 1.28, 0.28, 0.96), accentMat);
+    awning.position.set(0, 1.94, s * 0.76);
+    awning.rotation.x = 0.2;
+    const door = new THREE.Mesh(new THREE.BoxGeometry(0.86, 1.48, 0.14), stdMat(0x2a1e17, 0.72));
+    door.position.set(0, 0.86, s * 0.62);
+    [-1.45, 1.45].forEach((wx) => {
+      const winFrame = new THREE.Mesh(new THREE.BoxGeometry(0.96, 0.92, 0.12), whiteTrimMat);
+      winFrame.position.set(wx, 1.22, s * 0.62);
+      const winGlass = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.76, 0.15), windowMat);
+      winGlass.position.set(wx, 1.22, s * 0.62);
+      body.add(winFrame, winGlass);
+    });
+    const barSign = createFramedBillboard(3.15, 1.15, tex.shelterSign);
+    barSign.position.set(0, 3.45, s * 0.56);
+    barSign.rotation.x = -0.2;
+    body.add(walls, roof, trimBand, awning, door, barSign);
   } else if (bType.id === 'clubhouse') {
     // CLEAN CALIFORNIA CRAFTSMAN ROOMMATE HOUSE (sloped roof, covered column porch, framed shutter windows, flush porch sign!)
     const stuccoMat = stdMat(0xf1e7d4, 0.82, 0.04, 0x000000, 0, tex.stucco);
@@ -2174,11 +2185,13 @@ export function createBuildingMesh(bType, factionOverride = null, localFaction =
       mattress.position.set(0, 0.18, 0.1);
       body.add(wallL, wallR, backW, roofTarp, mattress);
     } else {
-      // Syndicate Guard Tower
+      // Detailed Turf Guard Tower with themed watch deck, windows, and mounted sign
       const base = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 1.35, 3.8, 8), concreteMat);
       base.position.y = 1.9;
       const deck = new THREE.Mesh(new THREE.BoxGeometry(2.3, 1.0, 2.3), teamMat);
       deck.position.y = 4.2;
+      const slit = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.38, 2.36), windowMat);
+      slit.position.y = 4.25;
       const cap = new THREE.Mesh(new THREE.ConeGeometry(1.85, 1.4, 4), accentMat);
       cap.rotation.y = Math.PI / 4;
       cap.position.y = 5.4;
@@ -2187,7 +2200,10 @@ export function createBuildingMesh(bType, factionOverride = null, localFaction =
         stdMat(0xff4d4d, 0.15, 0.2, 0xff2222, 2.0)
       );
       orb.position.y = 6.2;
-      body.add(base, deck, cap, orb);
+      const towerSign = createFramedBillboard(2.1, 0.78, tex.librarySign);
+      towerSign.position.set(0, 3.15, 1.28);
+      towerSign.rotation.x = -0.15;
+      body.add(base, deck, slit, cap, orb, towerSign);
     }
   }
 
