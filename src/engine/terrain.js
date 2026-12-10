@@ -499,6 +499,36 @@ export class TerrainSystem {
       this.obstacles.push({ x, z, radius: colRadius });
     };
 
+    const makeLandmarkSignMat = (title, subtitle, bg, fg, border = '#ffffff') => {
+      const c = document.createElement('canvas');
+      c.width = 512;
+      c.height = 192;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = bg;
+      ctx.fillRect(0, 0, c.width, c.height);
+      ctx.strokeStyle = border;
+      ctx.lineWidth = 10;
+      ctx.strokeRect(8, 8, c.width - 16, c.height - 16);
+      ctx.fillStyle = fg;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = '900 54px Impact, Arial Black, sans-serif';
+      ctx.fillText(title, c.width / 2, subtitle ? 76 : 96, c.width - 36);
+      if (subtitle) {
+        ctx.font = '700 26px Arial, sans-serif';
+        ctx.fillText(subtitle, c.width / 2, 140, c.width - 36);
+      }
+      const t = new THREE.CanvasTexture(c);
+      t.colorSpace = THREE.SRGBColorSpace;
+      return new THREE.MeshStandardMaterial({
+        map: t,
+        emissive: 0xffffff,
+        emissiveMap: t,
+        emissiveIntensity: 0.28,
+        roughness: 0.35,
+      });
+    };
+
     if (style === 'tenderloin') {
       // === TENDERLOIN, SF: Classic Bay-Window SRO Hotels, Fire Escapes, Corner Bodegas, Muni Rails & Eddy/Turk Sign ===
       const facadeMat = new THREE.MeshStandardMaterial({ map: tex.facadeTenderloin, roughness: 0.85 });
@@ -514,7 +544,7 @@ export class TerrainSystem {
       const awningGreenMat = new THREE.MeshStandardMaterial({ color: 0x14532d, roughness: 0.82 });
       const awningBurgundyMat = new THREE.MeshStandardMaterial({ color: 0x7f1d1d, roughness: 0.82 });
 
-      const makeSROHotel = (withNeon = true, isSage = false) => {
+      const makeSROHotel = (withNeon = true, isSage = false, signSpec = null) => {
         const g = new THREE.Group();
         const w = 6.4, h = 7.4, d = 5.2;
         const sideMat = isSage ? sageMat : brickSroMat;
@@ -578,10 +608,18 @@ export class TerrainSystem {
           bracket2.position.y = 3.9;
           g.add(sign, bracket1, bracket2);
         }
+        if (signSpec) {
+          const roofSign = new THREE.Mesh(
+            new THREE.BoxGeometry(5.6, 1.7, 0.3),
+            makeLandmarkSignMat(...signSpec)
+          );
+          roofSign.position.set(0, h + 1.05, d * 0.5 - 0.15);
+          g.add(roofSign);
+        }
         return g;
       };
 
-      const makeTenderloinBodega = () => {
+      const makeTenderloinBodega = (signSpec = null) => {
         const g = new THREE.Group();
         const w = 5.4, h = 4.5, d = 4.6;
         const body = new THREE.Mesh(
@@ -597,18 +635,26 @@ export class TerrainSystem {
         const hvac = new THREE.Mesh(new THREE.BoxGeometry(1.25, 0.62, 1.1), hvacMat);
         hvac.position.set(1.1, h + 0.45, -0.4);
         g.add(body, cap, awning, hvac);
+        if (signSpec) {
+          const roofSign = new THREE.Mesh(
+            new THREE.BoxGeometry(5.2, 1.65, 0.28),
+            makeLandmarkSignMat(...signSpec)
+          );
+          roofSign.position.set(0, h + 0.95, d * 0.5 - 0.1);
+          g.add(roofSign);
+        }
         return g;
       };
 
-      // Cleanly placed Tenderloin SF City Blocks (zero clutter in bases or lanes!)
-      addCityBuilding(-28, 68, Math.PI, () => makeSROHotel(true, false), 3.9);
-      addCityBuilding(-70, 22, Math.PI / 2, () => makeSROHotel(true, true), 3.9);
-      addCityBuilding(-24, -14, 0, () => makeSROHotel(true, false), 3.9);
-      addCityBuilding(24, 14, Math.PI, () => makeSROHotel(true, true), 3.9);
-      addCityBuilding(-14, 34, -Math.PI / 2, () => makeTenderloinBodega(), 3.4);
-      addCityBuilding(14, -34, Math.PI / 2, () => makeTenderloinBodega(), 3.4);
-      addCityBuilding(28, -68, 0, () => makeSROHotel(true, false), 3.9);
-      addCityBuilding(70, -22, -Math.PI / 2, () => makeTenderloinBodega(), 3.4);
+      // Iconic Tenderloin / SF & Classic Restaurant Landmarks!
+      addCityBuilding(-28, 68, Math.PI, () => makeSROHotel(true, false, ['RED LOBSTER', 'CHEDDAR BAY BISCUITS', '#b91c1c', '#fef08a', '#ffffff']), 3.9);
+      addCityBuilding(-70, 22, Math.PI / 2, () => makeSROHotel(true, true, ['SOUPLANTATION', 'SALADS · SOUPS · BAKERY', '#15803d', '#fef9c3', '#facc15']), 3.9);
+      addCityBuilding(-24, -14, 0, () => makeSROHotel(true, false, ["TOMMY'S JOYNT", 'SF HOFBRAU · VAN NESS', '#7c2d12', '#fde047', '#f97316']), 3.9);
+      addCityBuilding(24, 14, Math.PI, () => makeSROHotel(true, true, ['HOUSE OF PRIME RIB', 'VAN NESS AVE · SF', '#450a0a', '#fde68a', '#f59e0b']), 3.9);
+      addCityBuilding(-14, 34, -Math.PI / 2, () => makeTenderloinBodega(['EL FAROLITO', 'MISSION SUPER BURRITOS', '#dc2626', '#fef08a', '#facc15']), 3.4);
+      addCityBuilding(14, -34, Math.PI / 2, () => makeTenderloinBodega(['BOUDIN BAKERY', 'SF SOURDOUGH · EST. 1849', '#9a3412', '#fef3c7', '#fbbf24']), 3.4);
+      addCityBuilding(28, -68, 0, () => makeSROHotel(true, false, ["DENNY'S", 'OPEN 24 HOURS · GRAND SLAM', '#facc15', '#dc2626', '#dc2626']), 3.9);
+      addCityBuilding(70, -22, -Math.PI / 2, () => makeTenderloinBodega(['SIZZLER', 'STEAK · SEAFOOD · SALAD BAR', '#7f1d1d', '#ffffff', '#facc15']), 3.4);
 
       // Twin Steel Muni / Cable-Car Streetcar Tracks down Eddy St.
       const railMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.85, roughness: 0.25 });
@@ -637,35 +683,7 @@ export class TerrainSystem {
       const loftBrickMat = new THREE.MeshStandardMaterial({ color: 0x7e4d3f, map: tex.brick, bumpMap: tex.brickBump, bumpScale: 0.1, roughness: 0.88 });
       const windowGlowMat = new THREE.MeshStandardMaterial({ color: 0xfff3c4, emissive: 0xfde68a, emissiveIntensity: 0.45, roughness: 0.25 });
 
-      const makeLASignMat = (title, subtitle, bg, fg, border = '#ffffff') => {
-        const c = document.createElement('canvas');
-        c.width = 512;
-        c.height = 192;
-        const ctx = c.getContext('2d');
-        ctx.fillStyle = bg;
-        ctx.fillRect(0, 0, c.width, c.height);
-        ctx.strokeStyle = border;
-        ctx.lineWidth = 10;
-        ctx.strokeRect(8, 8, c.width - 16, c.height - 16);
-        ctx.fillStyle = fg;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.font = '900 54px Impact, Arial Black, sans-serif';
-        ctx.fillText(title, c.width / 2, subtitle ? 76 : 96, c.width - 36);
-        if (subtitle) {
-          ctx.font = '700 26px Arial, sans-serif';
-          ctx.fillText(subtitle, c.width / 2, 140, c.width - 36);
-        }
-        const t = new THREE.CanvasTexture(c);
-        t.colorSpace = THREE.SRGBColorSpace;
-        return new THREE.MeshStandardMaterial({
-          map: t,
-          emissive: 0xffffff,
-          emissiveMap: t,
-          emissiveIntensity: 0.28,
-          roughness: 0.35,
-        });
-      };
+      const makeLASignMat = makeLandmarkSignMat;
 
       // 1. KING TACO #2 — Iconic LA yellow & red taqueria
       const makeKingTaco = () => {
@@ -894,7 +912,7 @@ export class TerrainSystem {
       });
       const plazaSignMat = new THREE.MeshStandardMaterial({ map: tex.signElMontePlaza, roughness: 0.4 });
 
-      const makeValleyMotel = (withPylon = true) => {
+      const makeValleyMotel = (withPylon = true, signSpec = null) => {
         const g = new THREE.Group();
         const w = 7.8, h = 5.0, d = 4.6;
         const body = new THREE.Mesh(
@@ -930,10 +948,18 @@ export class TerrainSystem {
           signBox.position.set(w * 0.5 + 1.1, 6.1, d * 0.5 + 0.6);
           g.add(pole, signBox);
         }
+        if (signSpec) {
+          const roofSign = new THREE.Mesh(
+            new THREE.BoxGeometry(6.0, 1.75, 0.3),
+            makeLandmarkSignMat(...signSpec)
+          );
+          roofSign.position.set(0, h + 1.25, d * 0.5 - 0.1);
+          g.add(roofSign);
+        }
         return g;
       };
 
-      const makeStripMallPlaza = () => {
+      const makeStripMallPlaza = (signSpec = null) => {
         const g = new THREE.Group();
         const w = 7.2, h = 3.5, d = 4.6;
         const body = new THREE.Mesh(
@@ -944,9 +970,10 @@ export class TerrainSystem {
         // Slanted terracotta mansard overhang
         const mansard = new THREE.Mesh(new THREE.BoxGeometry(w + 0.45, 0.9, d + 0.45), tileRoofMat);
         mansard.position.y = h + 0.35;
-        // Crisp "CHECK CASHING · TACOS · LOTTO" strip-mall fascia sign
-        const sign = new THREE.Mesh(new THREE.BoxGeometry(w - 0.5, 0.85, 0.24), plazaSignMat);
-        sign.position.set(0, h + 0.38, d * 0.5 + 0.26);
+        // Landmark fascia sign
+        const signMat = signSpec ? makeLandmarkSignMat(...signSpec) : plazaSignMat;
+        const sign = new THREE.Mesh(new THREE.BoxGeometry(w - 0.4, 1.45, 0.28), signMat);
+        sign.position.set(0, h + 0.68, d * 0.5 + 0.26);
         // Teal trim stripe & rooftop AC unit
         const trim = new THREE.Mesh(new THREE.BoxGeometry(w + 0.1, 0.22, d + 0.1), tealTrimMat);
         trim.position.y = 0.22;
@@ -956,15 +983,15 @@ export class TerrainSystem {
         return g;
       };
 
-      // Cleanly aligned El Monte Valley Blvd Strip-Malls & Motels
-      addCityBuilding(-28, 68, Math.PI, () => makeValleyMotel(true), 4.3);
-      addCityBuilding(-70, 22, Math.PI / 2, () => makeStripMallPlaza(), 4.1);
-      addCityBuilding(-24, -14, 0, () => makeStripMallPlaza(), 4.1);
-      addCityBuilding(24, 14, Math.PI, () => makeValleyMotel(true), 4.3);
-      addCityBuilding(-14, 34, -Math.PI / 2, () => makeStripMallPlaza(), 4.1);
-      addCityBuilding(14, -34, Math.PI / 2, () => makeStripMallPlaza(), 4.1);
-      addCityBuilding(28, -68, 0, () => makeValleyMotel(true), 4.3);
-      addCityBuilding(70, -22, -Math.PI / 2, () => makeStripMallPlaza(), 4.1);
+      // Iconic El Monte / SGV & SoCal Restaurant Landmarks!
+      addCityBuilding(-28, 68, Math.PI, () => makeValleyMotel(true, ['RED LOBSTER', 'CHEDDAR BAY BISCUITS', '#b91c1c', '#fef08a', '#ffffff']), 4.3);
+      addCityBuilding(-70, 22, Math.PI / 2, () => makeStripMallPlaza(['SOUPLANTATION', 'SALADS · SOUPS · BAKERY', '#15803d', '#fef9c3', '#facc15']), 4.1);
+      addCityBuilding(-24, -14, 0, () => makeStripMallPlaza(['KING TACO', 'VALLEY BLVD · EL MONTE', '#dc2626', '#fde047', '#fef08a']), 4.1);
+      addCityBuilding(24, 14, Math.PI, () => makeValleyMotel(true, ['SIZZLER', 'STEAK · SEAFOOD · SALAD BAR', '#7f1d1d', '#ffffff', '#facc15']), 4.3);
+      addCityBuilding(-14, 34, -Math.PI / 2, () => makeStripMallPlaza(['THE HAT', 'WORLD FAMOUS PASTRAMI', '#991b1b', '#fef08a', '#facc15']), 4.1);
+      addCityBuilding(14, -34, Math.PI / 2, () => makeStripMallPlaza(['EL POLLO LOCO', 'FIRE-GRILLED CHICKEN', '#eab308', '#b91c1c', '#b91c1c']), 4.1);
+      addCityBuilding(28, -68, 0, () => makeValleyMotel(true, ["DENNY'S", 'OPEN 24 HOURS · GRAND SLAM', '#facc15', '#dc2626', '#dc2626']), 4.3);
+      addCityBuilding(70, -22, -Math.PI / 2, () => makeStripMallPlaza(['JACK IN THE BOX', '2 TACOS FOR 99¢ · OPEN 24H', '#dc2626', '#ffffff', '#fde047']), 4.1);
 
       // Clean Faded Valley Blvd Parking-Lot Stall Stripes
       const stripeMat = new THREE.MeshStandardMaterial({ color: 0xe7dfd0, roughness: 0.85 });
